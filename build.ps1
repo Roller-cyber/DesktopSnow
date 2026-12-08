@@ -74,7 +74,7 @@ DesktopSnow — зимний снег и случайный снеговик д�
 
 $zipPath = Join-Path $distDir "DesktopSnow-Windows.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
+Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel NoCompression
 Remove-Item $stageDir -Recurse -Force
 
 Write-Host "Built: $outExe"

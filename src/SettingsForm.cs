@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Threading;
 using System.Windows.Forms;
 using Timer = System.Windows.Forms.Timer;
@@ -31,10 +32,12 @@ namespace DesktopSnow
         // Navigation & pages
         private Button _btnTabSnow;
         private Button _btnTabPerf;
+        private Button _btnTabGarland;
         private Button _btnTabSnowman;
         private Button _btnTabUpdates;
         private Panel _pageSnow;
         private Panel _pagePerf;
+        private Panel _pageGarland;
         private Panel _pageSnowman;
         private Panel _pageUpdates;
 
@@ -66,7 +69,21 @@ namespace DesktopSnow
         private Label _lblMemDetails;
         private Label _lblTelemetry;
 
-        // Tab 3: Snowman Editor
+        // Tab 3: Garland
+        private SnowmanPreviewPanel _garlandPreviewBox;
+        private CheckBox _chkGarlandEnabled;
+        private ComboBox _cbGarlandEffectMode;
+        private ComboBox _cbGarlandColorMode;
+        private Button _btnGarlandColor;
+        private ModernSlider _tbGarlandBright;
+        private Label _lblGarlandBrightVal;
+        private CheckBox _chkGarlandAutoRes;
+        private ComboBox _cbGarlandResPreset;
+        private NumericUpDown _numGarlandW;
+        private NumericUpDown _numGarlandH;
+        private Label _lblGarlandResInfo;
+
+        // Tab 4: Snowman Editor
         private SnowmanPreviewPanel _previewBox;
         private CheckBox _chkSnowman;
         private ComboBox _cbHatMode;
@@ -130,7 +147,7 @@ namespace DesktopSnow
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(510, 600);
+            ClientSize = new Size(560, 600);
             BackColor = Color.FromArgb(22, 28, 38);
             ForeColor = Color.FromArgb(236, 242, 250);
             Font = new Font("Segoe UI", 9.5f);
@@ -142,12 +159,14 @@ namespace DesktopSnow
                 Size = new Size(ClientSize.Width, 46),
                 BackColor = Color.FromArgb(16, 21, 30)
             };
-            _btnTabSnow = CreateTabButton("Снег и физика", 14, 115, 0);
-            _btnTabPerf = CreateTabButton("FPS и память", 137, 115, 1);
-            _btnTabSnowman = CreateTabButton("Снеговик", 260, 114, 2);
-            _btnTabUpdates = CreateTabButton("Обновления", 382, 114, 3);
+            _btnTabSnow = CreateTabButton("Снег и физика", 12, 118, 0);
+            _btnTabPerf = CreateTabButton("FPS и память", 136, 108, 1);
+            _btnTabGarland = CreateTabButton("Гирлянда", 250, 92, 2);
+            _btnTabSnowman = CreateTabButton("Снеговик", 348, 92, 3);
+            _btnTabUpdates = CreateTabButton("Обновления", 446, 102, 4);
             tabBar.Controls.Add(_btnTabSnow);
             tabBar.Controls.Add(_btnTabPerf);
+            tabBar.Controls.Add(_btnTabGarland);
             tabBar.Controls.Add(_btnTabSnowman);
             tabBar.Controls.Add(_btnTabUpdates);
             Controls.Add(tabBar);
@@ -155,16 +174,19 @@ namespace DesktopSnow
             var pageBounds = new Rectangle(0, 48, ClientSize.Width, 496);
             _pageSnow = new Panel { Bounds = pageBounds, BackColor = BackColor };
             _pagePerf = new Panel { Bounds = pageBounds, BackColor = BackColor };
+            _pageGarland = new Panel { Bounds = pageBounds, BackColor = BackColor };
             _pageSnowman = new Panel { Bounds = pageBounds, BackColor = BackColor };
             _pageUpdates = new Panel { Bounds = pageBounds, BackColor = BackColor };
 
             BuildSnowPage(_pageSnow);
             BuildPerfPage(_pagePerf);
+            BuildGarlandPage(_pageGarland);
             BuildSnowmanPage(_pageSnowman);
             BuildUpdatesPage(_pageUpdates);
 
             Controls.Add(_pageSnow);
             Controls.Add(_pagePerf);
+            Controls.Add(_pageGarland);
             Controls.Add(_pageSnowman);
             Controls.Add(_pageUpdates);
 
@@ -191,13 +213,13 @@ namespace DesktopSnow
             var lblLiveHint = new Label
             {
                 Text = "Применяется сразу",
-                Location = new Point(168, 19),
+                Location = new Point(176, 19),
                 AutoSize = true,
                 ForeColor = Color.FromArgb(135, 175, 215),
                 Font = new Font("Segoe UI", 8.2f)
             };
 
-            var btnReset = CreateButton("Сбросить", 292, 11, 96);
+            var btnReset = CreateButton("Сбросить", 342, 11, 96);
             btnReset.Click += (s, e) =>
             {
                 bool keepEnabled = _working.Enabled;
@@ -207,7 +229,7 @@ namespace DesktopSnow
                 ApplyLive(immediateSave: true);
             };
 
-            var btnClose = CreateButton("Закрыть", 396, 11, 100);
+            var btnClose = CreateButton("Закрыть", 446, 11, 100);
             btnClose.BackColor = Color.FromArgb(46, 124, 212);
             btnClose.Click += (s, e) =>
             {
@@ -243,18 +265,20 @@ namespace DesktopSnow
         {
             _pageSnow.Visible = idx == 0;
             _pagePerf.Visible = idx == 1;
-            _pageSnowman.Visible = idx == 2;
-            _pageUpdates.Visible = idx == 3;
+            _pageGarland.Visible = idx == 2;
+            _pageSnowman.Visible = idx == 3;
+            _pageUpdates.Visible = idx == 4;
 
             StyleTab(_btnTabSnow, idx == 0);
             StyleTab(_btnTabPerf, idx == 1);
-            StyleTab(_btnTabSnowman, idx == 2);
-            StyleTab(_btnTabUpdates, idx == 3);
+            StyleTab(_btnTabGarland, idx == 2);
+            StyleTab(_btnTabSnowman, idx == 3);
+            StyleTab(_btnTabUpdates, idx == 4);
         }
 
         public void TriggerUpdateCheckFromMenu(UpdateInfo knownUpdate = null)
         {
-            SelectTab(3);
+            SelectTab(4);
             if (knownUpdate != null)
             {
                 _pendingUpdateInfo = knownUpdate;
@@ -425,6 +449,220 @@ namespace DesktopSnow
             };
             telBox.Controls.Add(_lblTelemetry);
             p.Controls.Add(telBox);
+        }
+
+        private void BuildGarlandPage(Panel p)
+        {
+            int y = 14;
+            AddSectionHeader(p, "Гирлянда наверху экрана", 18, ref y);
+
+            _chkGarlandEnabled = AddCheck(p, "Показывать праздничную гирлянду наверху экрана", ref y, () => ReadGarlandPageAndApply(true));
+
+            _garlandPreviewBox = new SnowmanPreviewPanel
+            {
+                Location = new Point(18, y),
+                Size = new Size(524, 62),
+                BackColor = Color.FromArgb(16, 21, 30)
+            };
+            _garlandPreviewBox.Paint += OnGarlandPreviewPaint;
+            p.Controls.Add(_garlandPreviewBox);
+            y += 74;
+
+            p.Controls.Add(new Label { Text = "Режим свечения:", Location = new Point(18, y + 4), AutoSize = true });
+            _cbGarlandEffectMode = new ComboBox
+            {
+                Location = new Point(222, y),
+                Size = new Size(320, 26),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Color.FromArgb(36, 44, 58),
+                ForeColor = ForeColor
+            };
+            _cbGarlandEffectMode.Items.AddRange(new object[]
+            {
+                "Постоянное мягкое свечение",
+                "Мягкое переливание",
+                "Бегущие огоньки",
+                "Волна яркости",
+                "Искристое мерцание"
+            });
+            _cbGarlandEffectMode.SelectedIndexChanged += (s, e) => ReadGarlandPageAndApply(true);
+            p.Controls.Add(_cbGarlandEffectMode);
+            y += 32;
+
+            p.Controls.Add(new Label { Text = "Цвет лампочек:", Location = new Point(18, y + 4), AutoSize = true });
+            _cbGarlandColorMode = new ComboBox
+            {
+                Location = new Point(222, y),
+                Size = new Size(320, 26),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Color.FromArgb(36, 44, 58),
+                ForeColor = ForeColor
+            };
+            _cbGarlandColorMode.Items.AddRange(new object[]
+            {
+                "Разноцветная (Классика)",
+                "Тёплый белый (Уют)",
+                "Холодная зима (Лёд)",
+                "Праздничный неон",
+                "Свой цвет"
+            });
+            _cbGarlandColorMode.SelectedIndexChanged += (s, e) => ReadGarlandPageAndApply(true);
+            p.Controls.Add(_cbGarlandColorMode);
+            y += 34;
+
+            p.Controls.Add(new Label { Text = "Свой цвет (нажми):", Location = new Point(18, y + 5), AutoSize = true });
+            _btnGarlandColor = new Button
+            {
+                Location = new Point(222, y),
+                Size = new Size(64, 26),
+                FlatStyle = FlatStyle.Flat,
+                Text = "Выбрать",
+                Font = new Font("Segoe UI", 8.2f),
+                Cursor = Cursors.Hand
+            };
+            _btnGarlandColor.FlatAppearance.BorderColor = Color.FromArgb(120, 145, 175);
+            _btnGarlandColor.Click += (s, e) =>
+            {
+                using (var dlg = new ColorDialog { FullOpen = true, Color = Color.FromArgb(unchecked((int)(0xFF000000u | (uint)_working.GarlandCustomColorArgb))) })
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.OK)
+                    {
+                        _working.GarlandCustomColorArgb = dlg.Color.ToArgb();
+                        _suppressEvents = true;
+                        _working.GarlandColorMode = 4;
+                        _cbGarlandColorMode.SelectedIndex = 4;
+                        _suppressEvents = false;
+                        UpdateColorSwatches();
+                        ApplyLive(immediateSave: true);
+                    }
+                }
+            };
+            p.Controls.Add(_btnGarlandColor);
+
+            int[] garlandSwatches = { unchecked((int)0xFFFFAA3B), unchecked((int)0xFFFF3B30), unchecked((int)0xFF28D458), unchecked((int)0xFF3A8EFF), unchecked((int)0xFFFF46B8) };
+            int gx = 294;
+            foreach (int argb in garlandSwatches)
+            {
+                int captured = argb;
+                var sw = new Button
+                {
+                    Location = new Point(gx, y + 1),
+                    Size = new Size(25, 24),
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.FromArgb(captured),
+                    Cursor = Cursors.Hand
+                };
+                sw.FlatAppearance.BorderColor = Color.FromArgb(120, 145, 175);
+                sw.Click += (s, e) =>
+                {
+                    _working.GarlandCustomColorArgb = captured;
+                    _suppressEvents = true;
+                    _working.GarlandColorMode = 4;
+                    _cbGarlandColorMode.SelectedIndex = 4;
+                    _suppressEvents = false;
+                    UpdateColorSwatches();
+                    ApplyLive(immediateSave: true);
+                };
+                p.Controls.Add(sw);
+                gx += 31;
+            }
+            y += 34;
+
+            _tbGarlandBright = AddSliderRow(p, "Яркость свечения:", 30, 100, "30%", "100%", ref y, out _lblGarlandBrightVal, () => ReadGarlandPageAndApply(false));
+            _tbGarlandBright.SmallChange = 5;
+            _tbGarlandBright.LargeChange = 10;
+
+            y += 2;
+            AddSectionHeader(p, "Подстройка под разрешение экрана", 18, ref y);
+
+            _chkGarlandAutoRes = AddCheck(p, "Автоматически подстраивать под разрешение монитора", ref y, () =>
+            {
+                if (_suppressEvents) return;
+                bool auto = _chkGarlandAutoRes.Checked;
+                _suppressEvents = true;
+                if (auto)
+                {
+                    _cbGarlandResPreset.SelectedIndex = 0;
+                    Rectangle scr = Screen.PrimaryScreen != null ? Screen.PrimaryScreen.Bounds : new Rectangle(0, 0, 1920, 1080);
+                    _numGarlandW.Value = Math.Max(_numGarlandW.Minimum, Math.Min(_numGarlandW.Maximum, scr.Width));
+                    _numGarlandH.Value = Math.Max(_numGarlandH.Minimum, Math.Min(_numGarlandH.Maximum, scr.Height));
+                }
+                else
+                {
+                    SelectMatchingResPreset((int)_numGarlandW.Value, (int)_numGarlandH.Value);
+                }
+                _numGarlandW.Enabled = !auto;
+                _numGarlandH.Enabled = !auto;
+                _suppressEvents = false;
+                ReadGarlandPageAndApply(true);
+            });
+
+            p.Controls.Add(new Label { Text = "Пресет разрешения:", Location = new Point(18, y + 4), AutoSize = true });
+            _cbGarlandResPreset = new ComboBox
+            {
+                Location = new Point(222, y),
+                Size = new Size(320, 26),
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Color.FromArgb(36, 44, 58),
+                ForeColor = ForeColor
+            };
+            _cbGarlandResPreset.Items.AddRange(new object[]
+            {
+                "Авто (по монитору)",
+                "1280 × 720 (HD)",
+                "1366 × 768 (Ноутбук)",
+                "1920 × 1080 (Full HD)",
+                "2560 × 1440 (2K QHD)",
+                "3840 × 2160 (4K UHD)",
+                "Своё разрешение"
+            });
+            _cbGarlandResPreset.SelectedIndexChanged += (s, e) => OnGarlandPresetChanged();
+            p.Controls.Add(_cbGarlandResPreset);
+            y += 32;
+
+            p.Controls.Add(new Label { Text = "Разрешение (Ш × В, px):", Location = new Point(18, y + 4), AutoSize = true });
+            _numGarlandW = CreateNum(222, y, 78, 640, 7680);
+            _numGarlandW.ValueChanged += (s, e) =>
+            {
+                if (_suppressEvents) return;
+                _suppressEvents = true;
+                _chkGarlandAutoRes.Checked = false;
+                SelectMatchingResPreset((int)_numGarlandW.Value, (int)_numGarlandH.Value);
+                _suppressEvents = false;
+                ReadGarlandPageAndApply(false);
+            };
+            p.Controls.Add(_numGarlandW);
+
+            p.Controls.Add(new Label { Text = "×", Location = new Point(305, y + 4), AutoSize = true });
+
+            _numGarlandH = CreateNum(322, y, 78, 480, 4320);
+            _numGarlandH.ValueChanged += (s, e) =>
+            {
+                if (_suppressEvents) return;
+                _suppressEvents = true;
+                _chkGarlandAutoRes.Checked = false;
+                SelectMatchingResPreset((int)_numGarlandW.Value, (int)_numGarlandH.Value);
+                _suppressEvents = false;
+                ReadGarlandPageAndApply(false);
+            };
+            p.Controls.Add(_numGarlandH);
+            y += 32;
+
+            var infoBox = new Panel
+            {
+                Location = new Point(18, y),
+                Size = new Size(524, 42),
+                BackColor = Color.FromArgb(16, 21, 30)
+            };
+            _lblGarlandResInfo = new Label
+            {
+                Location = new Point(12, 6),
+                Size = new Size(500, 30),
+                ForeColor = Color.FromArgb(162, 192, 224),
+                Font = new Font("Segoe UI", 8.6f)
+            };
+            infoBox.Controls.Add(_lblGarlandResInfo);
+            p.Controls.Add(infoBox);
         }
 
         private void BuildSnowmanPage(Panel p)
@@ -948,6 +1186,27 @@ namespace DesktopSnow
                 _numMaxSec.Value = Math.Max(_numMaxSec.Minimum, Math.Min(_numMaxSec.Maximum, s.SnowmanMaxIntervalSec));
                 _numLifeSec.Value = Math.Max(_numLifeSec.Minimum, Math.Min(_numLifeSec.Maximum, s.SnowmanLifetimeSec));
 
+                _chkGarlandEnabled.Checked = s.GarlandEnabled;
+                _cbGarlandEffectMode.SelectedIndex = Math.Max(0, Math.Min(4, s.GarlandEffectMode));
+                _cbGarlandColorMode.SelectedIndex = Math.Max(0, Math.Min(4, s.GarlandColorMode));
+                _tbGarlandBright.Value = Clamp(_tbGarlandBright, s.GarlandBrightnessPercent);
+                _chkGarlandAutoRes.Checked = s.GarlandAutoResolution;
+                if (s.GarlandAutoResolution)
+                {
+                    Rectangle scr = Screen.PrimaryScreen != null ? Screen.PrimaryScreen.Bounds : new Rectangle(0, 0, 1920, 1080);
+                    _numGarlandW.Value = Math.Max(_numGarlandW.Minimum, Math.Min(_numGarlandW.Maximum, scr.Width));
+                    _numGarlandH.Value = Math.Max(_numGarlandH.Minimum, Math.Min(_numGarlandH.Maximum, scr.Height));
+                    _cbGarlandResPreset.SelectedIndex = 0;
+                }
+                else
+                {
+                    _numGarlandW.Value = Math.Max(_numGarlandW.Minimum, Math.Min(_numGarlandW.Maximum, s.GarlandTargetWidth));
+                    _numGarlandH.Value = Math.Max(_numGarlandH.Minimum, Math.Min(_numGarlandH.Maximum, s.GarlandTargetHeight));
+                    SelectMatchingResPreset(s.GarlandTargetWidth, s.GarlandTargetHeight);
+                }
+                _numGarlandW.Enabled = !s.GarlandAutoResolution;
+                _numGarlandH.Enabled = !s.GarlandAutoResolution;
+
                 _chkAutoCheckUpdates.Checked = s.AutoCheckUpdates;
                 _chkAutoInstallUpdates.Checked = s.AutoInstallUpdates;
                 _txtUpdateSource.Text = s.UpdateSource ?? "";
@@ -973,7 +1232,9 @@ namespace DesktopSnow
             ApplySwatchStyle(_btnHatColor, Color.FromArgb(unchecked((int)(0xFF000000u | (uint)_working.SnowmanHatColorArgb))));
             ApplySwatchStyle(_btnScarfColor, Color.FromArgb(unchecked((int)(0xFF000000u | (uint)_working.SnowmanScarfColorArgb))));
             ApplySwatchStyle(_btnStripeColor, Color.FromArgb(unchecked((int)(0xFF000000u | (uint)_working.SnowmanScarfStripeColorArgb))));
+            ApplySwatchStyle(_btnGarlandColor, Color.FromArgb(unchecked((int)(0xFF000000u | (uint)_working.GarlandCustomColorArgb))));
             _previewBox.Invalidate();
+            _garlandPreviewBox.Invalidate();
         }
 
         private static void ApplySwatchStyle(Button btn, Color c)
@@ -1000,6 +1261,16 @@ namespace DesktopSnow
             _lblMemDetails.Text = string.Format(
                 "Кристаллов в кэше: {0} ракурсов  •  Пул осколков: {1}  •  Буфер очистки: {2}",
                 rotFrames, debrisCap, dirtyCap);
+
+            _lblGarlandBrightVal.Text = _tbGarlandBright.Value + "%";
+            Rectangle scr = Screen.PrimaryScreen != null ? Screen.PrimaryScreen.Bounds : new Rectangle(0, 0, 1920, 1080);
+            GarlandLayout gl = GarlandRenderer.ComputeLayout(scr.Width, scr.Height, _working);
+            string resModeText = _working.GarlandAutoResolution
+                ? string.Format("Авто ({0}×{1})", gl.ReferenceWidth, gl.ReferenceHeight)
+                : string.Format("{0}×{1}", gl.ReferenceWidth, gl.ReferenceHeight);
+            _lblGarlandResInfo.Text = string.Format(
+                "Твой экран: {0}×{1}  •  Расчёт под: {2}\nМасштаб гирлянды: {3:0.00}x  •  Лампочек на экране: {4}",
+                scr.Width, scr.Height, resModeText, gl.Scale, gl.BulbX.Length);
         }
 
         private void ReadSnowPageAndApply()
@@ -1016,6 +1287,72 @@ namespace DesktopSnow
             _working.MouseSwirl = _chkMouseSwirl.Checked;
             _working.PauseOnFullscreen = _chkFullscreenPause.Checked;
             ApplyLive(immediateSave: false);
+        }
+
+        private void OnGarlandPresetChanged()
+        {
+            if (_suppressEvents) return;
+            int idx = _cbGarlandResPreset.SelectedIndex;
+            _suppressEvents = true;
+            if (idx == 0)
+            {
+                _chkGarlandAutoRes.Checked = true;
+                Rectangle scr = Screen.PrimaryScreen != null ? Screen.PrimaryScreen.Bounds : new Rectangle(0, 0, 1920, 1080);
+                _numGarlandW.Value = Math.Max(_numGarlandW.Minimum, Math.Min(_numGarlandW.Maximum, scr.Width));
+                _numGarlandH.Value = Math.Max(_numGarlandH.Minimum, Math.Min(_numGarlandH.Maximum, scr.Height));
+                _numGarlandW.Enabled = false;
+                _numGarlandH.Enabled = false;
+            }
+            else
+            {
+                _chkGarlandAutoRes.Checked = false;
+                _numGarlandW.Enabled = true;
+                _numGarlandH.Enabled = true;
+                int pw = (int)_numGarlandW.Value;
+                int ph = (int)_numGarlandH.Value;
+                switch (idx)
+                {
+                    case 1: pw = 1280; ph = 720; break;
+                    case 2: pw = 1366; ph = 768; break;
+                    case 3: pw = 1920; ph = 1080; break;
+                    case 4: pw = 2560; ph = 1440; break;
+                    case 5: pw = 3840; ph = 2160; break;
+                }
+                _numGarlandW.Value = pw;
+                _numGarlandH.Value = ph;
+            }
+            _suppressEvents = false;
+            ReadGarlandPageAndApply(true);
+        }
+
+        private void SelectMatchingResPreset(int w, int h)
+        {
+            if (w == 1280 && h == 720) _cbGarlandResPreset.SelectedIndex = 1;
+            else if (w == 1366 && h == 768) _cbGarlandResPreset.SelectedIndex = 2;
+            else if (w == 1920 && h == 1080) _cbGarlandResPreset.SelectedIndex = 3;
+            else if (w == 2560 && h == 1440) _cbGarlandResPreset.SelectedIndex = 4;
+            else if (w == 3840 && h == 2160) _cbGarlandResPreset.SelectedIndex = 5;
+            else _cbGarlandResPreset.SelectedIndex = 6;
+        }
+
+        private void ReadGarlandPageAndApply(bool immediateSave)
+        {
+            if (_suppressEvents) return;
+            _working.GarlandEnabled = _chkGarlandEnabled.Checked;
+            if (_cbGarlandEffectMode.SelectedIndex >= 0)
+                _working.GarlandEffectMode = _cbGarlandEffectMode.SelectedIndex;
+            if (_cbGarlandColorMode.SelectedIndex >= 0)
+                _working.GarlandColorMode = _cbGarlandColorMode.SelectedIndex;
+            _working.GarlandBrightnessPercent = _tbGarlandBright.Value;
+            _working.GarlandAutoResolution = _chkGarlandAutoRes.Checked;
+            if (!_working.GarlandAutoResolution)
+            {
+                _working.GarlandTargetWidth = (int)_numGarlandW.Value;
+                _working.GarlandTargetHeight = (int)_numGarlandH.Value;
+            }
+            RefreshLabels();
+            _garlandPreviewBox.Invalidate();
+            ApplyLive(immediateSave);
         }
 
         private void ReadPerfPageAndApply(bool immediateSave)
@@ -1073,6 +1410,8 @@ namespace DesktopSnow
             _previewAnimTime += 0.04f;
             if (_pageSnowman.Visible)
                 _previewBox.Invalidate();
+            if (_pageGarland.Visible)
+                _garlandPreviewBox.Invalidate();
 
             if (_pagePerf.Visible && _getTelemetry != null)
             {
@@ -1080,6 +1419,74 @@ namespace DesktopSnow
                 _lblTelemetry.Text = string.Format(
                     "FPS: {0:0.0}   |   RAM: {1:0.0} МБ\nСнежинок: {2}   |   Ёмкость осколков: {3}",
                     t.ActualFps, t.RamMb, t.FlakeCount, t.DebrisCapacity);
+            }
+        }
+
+        private void OnGarlandPreviewPaint(object sender, PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            if (!_working.GarlandEnabled)
+            {
+                using (var b = new SolidBrush(Color.FromArgb(130, 150, 175)))
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                {
+                    e.Graphics.DrawString("Гирлянда выключена", Font, b, new RectangleF(0, 0, _garlandPreviewBox.Width, _garlandPreviewBox.Height), sf);
+                }
+                return;
+            }
+
+            Color[][] palettes =
+            {
+                new[] { Color.FromArgb(255, 59, 48), Color.FromArgb(255, 184, 32), Color.FromArgb(40, 212, 88), Color.FromArgb(58, 142, 255) },
+                new[] { Color.FromArgb(255, 210, 122), Color.FromArgb(255, 229, 173), Color.FromArgb(255, 192, 88), Color.FromArgb(255, 238, 184) },
+                new[] { Color.FromArgb(114, 210, 255), Color.White, Color.FromArgb(86, 164, 255), Color.FromArgb(184, 234, 255) },
+                new[] { Color.FromArgb(255, 70, 184), Color.FromArgb(54, 236, 255), Color.FromArgb(158, 255, 60), Color.FromArgb(255, 210, 60) }
+            };
+            Color custom = Color.FromArgb(unchecked((int)(0xFF000000u | (uint)_working.GarlandCustomColorArgb)));
+            int w = _garlandPreviewBox.Width;
+            int bulbs = 11;
+            float step = w / (float)bulbs;
+            float archW = step * 4f;
+            float bright = _working.GarlandBrightnessPercent / 100f;
+
+            using (var wirePen = new Pen(Color.FromArgb(220, 32, 46, 40), 2.2f))
+            {
+                var pts = new PointF[121];
+                for (int i = 0; i < pts.Length; i++)
+                {
+                    float px = i * w / (float)(pts.Length - 1);
+                    float u = (px % archW) / archW;
+                    float py = 6f + 13f * (float)Math.Sin(u * Math.PI);
+                    pts[i] = new PointF(px, py);
+                }
+                e.Graphics.DrawLines(wirePen, pts);
+            }
+
+            for (int i = 0; i < bulbs; i++)
+            {
+                float bx = (i + 0.5f) * step;
+                float u = (bx % archW) / archW;
+                float wy = 6f + 13f * (float)Math.Sin(u * Math.PI);
+                float level = GarlandRenderer.ComputeBulbBrightness(i, bulbs, _working.GarlandEffectMode, _previewAnimTime);
+                Color baseCol = (_working.GarlandColorMode >= 0 && _working.GarlandColorMode < palettes.Length)
+                    ? palettes[_working.GarlandColorMode][i & 3]
+                    : custom;
+
+                using (var sock = new SolidBrush(Color.FromArgb(40, 54, 48)))
+                    e.Graphics.FillRectangle(sock, bx - 2.5f, wy, 5f, 7f);
+
+                float cy = wy + 13f;
+                int ha = Math.Max(0, Math.Min(180, (int)(level * bright * 115f)));
+                using (var halo = new SolidBrush(Color.FromArgb(ha, baseCol)))
+                    e.Graphics.FillEllipse(halo, bx - 16f, cy - 16f, 32f, 32f);
+
+                int ba = Math.Max(70, Math.Min(255, (int)((0.3f + 0.7f * level) * 255f)));
+                using (var bulbB = new SolidBrush(Color.FromArgb(ba, baseCol)))
+                using (var coreB = new SolidBrush(Color.FromArgb(Math.Min(230, ba), Color.White)))
+                {
+                    e.Graphics.FillEllipse(bulbB, bx - 5.5f, cy - 6.5f, 11f, 13f);
+                    e.Graphics.FillEllipse(coreB, bx - 2.5f, cy - 3.5f, 5f, 5f);
+                }
             }
         }
 

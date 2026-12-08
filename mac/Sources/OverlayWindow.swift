@@ -15,6 +15,7 @@ final class OverlayWindow: NSWindow {
 
     private let widthPx: Int
     private let heightPx: Int
+    private let backingScale: Double
     private let pixels: UnsafeMutablePointer<UInt32>
     private let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
     private let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
@@ -31,6 +32,7 @@ final class OverlayWindow: NSWindow {
         self.cgBounds = monitor.cgBounds
         self.widthPx = max(1, Int(monitor.cgBounds.width))
         self.heightPx = max(1, Int(monitor.cgBounds.height))
+        self.backingScale = Double(max(1.0, monitor.backingScale))
 
         let total = widthPx * heightPx
         self.pixels = UnsafeMutablePointer<UInt32>.allocate(capacity: total)
@@ -78,6 +80,15 @@ final class OverlayWindow: NSWindow {
     }
 
     func render(sim: SnowSimulation, memoryBudgetMb: Int) {
+        render(sim: sim, settings: nil, animTime: 0, memoryBudgetMb: memoryBudgetMb, renderSnow: true)
+    }
+
+    func render(sim: SnowSimulation, settings: SnowSettings?, animTime: Double, renderSnow: Bool = true) {
+        let memMb = Int((settings?.memoryBudgetMb ?? 128).rounded())
+        render(sim: sim, settings: settings, animTime: animTime, memoryBudgetMb: memMb, renderSnow: renderSnow)
+    }
+
+    private func render(sim: SnowSimulation, settings: SnowSettings?, animTime: Double, memoryBudgetMb: Int, renderSnow: Bool) {
         clearedWhilePaused = false
         ensureDirtyCapacity(memoryBudgetMb: memoryBudgetMb)
         clearPreviousDirtyOrAll()
@@ -85,27 +96,44 @@ final class OverlayWindow: NSWindow {
         let ox = Int(cgBounds.minX)
         let oy = Int(cgBounds.minY)
 
-        // 1. Accumulated snowdrifts on visible ledges
-        for s in sim.monitorSurfaces(monitorIndex) where !s.beingDragged {
-            drawSurfaceDrift(ox: ox, oy: oy, s: s)
+        if let s = settings, s.garlandEnabled {
+            GarlandRenderer.shared.renderMonitorGarland(
+                monitorIndex: monitorIndex,
+                pixels: pixels,
+                widthPx: widthPx,
+                heightPx: heightPx,
+                backingScale: backingScale,
+                settings: s,
+                animTime: animTime,
+                pushDirtyRect: { x1, y1, x2, y2 in
+                    self.pushDirtyRect(x1: x1, y1: y1, x2: x2, y2: y2)
+                }
+            )
         }
 
-        // 2. Crisp falling snowflakes (no semi-transparent trailing smudge)
-        sim.withFlakes { flakes in
-            for f in flakes where f.monitorIndex == monitorIndex {
-                let sp = f.isCrystal
-                    ? SpriteCache.shared.crystal(for: Double(f.angle))
-                    : SpriteCache.shared.radial(at: Int(f.spriteIndex))
-                let half = sp.size >> 1
-                let lx = Int(f.x.rounded()) - ox - half
-                let ly = Int(f.y.rounded()) - oy - half
-                blitSprite(x0: lx, y0: ly, sprite: sp, flakeAlpha: f.alpha)
+        if renderSnow {
+            // 1. Accumulated snowdrifts on visible ledges
+            for s in sim.monitorSurfaces(monitorIndex) where !s.beingDragged {
+                drawSurfaceDrift(ox: ox, oy: oy, s: s)
             }
-        }
 
-        // 3. Crumbling snowman / shed snow chunks
-        if sim.activeDebrisCount > 0 {
-            drawDebris(sim.debris, ox: ox, oy: oy)
+            // 2. Crisp falling snowflakes (no semi-transparent trailing smudge)
+            sim.withFlakes { flakes in
+                for f in flakes where f.monitorIndex == monitorIndex {
+                    let sp = f.isCrystal
+                        ? SpriteCache.shared.crystal(for: Double(f.angle))
+                        : SpriteCache.shared.radial(at: Int(f.spriteIndex))
+                    let half = sp.size >> 1
+                    let lx = Int(f.x.rounded()) - ox - half
+                    let ly = Int(f.y.rounded()) - oy - half
+                    blitSprite(x0: lx, y0: ly, sprite: sp, flakeAlpha: f.alpha)
+                }
+            }
+
+            // 3. Crumbling snowman / shed snow chunks
+            if sim.activeDebrisCount > 0 {
+                drawDebris(sim.debris, ox: ox, oy: oy)
+            }
         }
 
         presentFrame()

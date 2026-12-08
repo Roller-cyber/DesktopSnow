@@ -33,6 +33,7 @@ namespace DesktopSnow
                 TestSettingsClampAndRoundTrip();
                 TestUpdaterParsingAndVersionCompare();
                 TestLocalHttpUpdateDownloadSha256AndApply();
+                TestGarlandLayoutAndPixelRender();
                 Console.WriteLine("ALL TESTS PASSED");
                 return 0;
             }
@@ -636,6 +637,77 @@ namespace DesktopSnow
                     listener.Stop();
                 }
             }
+        }
+
+        private static unsafe void TestGarlandLayoutAndPixelRender()
+        {
+            var s = new SnowSettings();
+            GarlandLayout l1080 = GarlandRenderer.ComputeLayout(1920, 1080, s);
+            GarlandLayout l2k = GarlandRenderer.ComputeLayout(2560, 1440, s);
+            GarlandLayout l4k = GarlandRenderer.ComputeLayout(3840, 2160, s);
+
+            Assert(l1080.Scale < l2k.Scale && l2k.Scale < l4k.Scale, "Auto resolution must scale garland proportionally with monitor");
+            Assert(l1080.BulbX.Length >= 20 && l4k.BulbX.Length >= 20, "Auto resolution bulb count unexpected");
+
+            // Manual target resolution override on 2560x1440
+            s.GarlandAutoResolution = false;
+            s.GarlandTargetWidth = 1280;
+            s.GarlandTargetHeight = 720;
+            GarlandLayout m720 = GarlandRenderer.ComputeLayout(2560, 1440, s);
+
+            s.GarlandTargetWidth = 3840;
+            s.GarlandTargetHeight = 2160;
+            GarlandLayout m4k = GarlandRenderer.ComputeLayout(2560, 1440, s);
+            Assert(m720.Scale > m4k.Scale && m720.BulbX.Length < m4k.BulbX.Length,
+                "Manual resolution override must enlarge bulbs for 720p target and shrink/densify for 4K target");
+
+            // Pixel render validation across all color & effect modes
+            int w = 1280, h = 140;
+            uint[] px = new uint[w * h];
+            s.GarlandAutoResolution = true;
+            s.GarlandEnabled = true;
+
+            for (int cm = 0; cm <= 4; cm++)
+            {
+                s.GarlandColorMode = cm;
+                s.GarlandCustomColorArgb = unchecked((int)0xFF46B8FF);
+                s.GarlandEffectMode = cm % 5;
+                Array.Clear(px, 0, px.Length);
+
+                int dirtyCount = 0;
+                int dirtyH = 0;
+                fixed (uint* ptr = px)
+                {
+                    GarlandRenderer.RenderMonitorGarland(900, ptr, w, h, s, 1.25f + cm * 0.4f, (x1, y1, x2, y2) =>
+                    {
+                        dirtyCount++;
+                        dirtyH = y2;
+                    });
+                }
+
+                Assert(dirtyCount == 1 && dirtyH > 24 && dirtyH < h, "Expected single top-band dirty rect");
+                int nonZero = 0;
+                for (int y = 0; y < h; y++)
+                {
+                    for (int x = 0; x < w; x++)
+                    {
+                        uint v = px[y * w + x];
+                        if (v != 0u)
+                        {
+                            Assert(y < dirtyH, "Garland drew outside dirty band!");
+                            uint a = v >> 24;
+                            uint r = (v >> 16) & 0xFFu;
+                            uint g = (v >> 8) & 0xFFu;
+                            uint b = v & 0xFFu;
+                            Assert(r <= a && g <= a && b <= a, "Invalid premultiplied pixel in garland");
+                            nonZero++;
+                        }
+                    }
+                }
+                Assert(nonZero > 5000, "Garland rendered too few pixels for mode " + cm);
+            }
+
+            Console.WriteLine("[PASS] TestGarlandLayoutAndPixelRender");
         }
     }
 }

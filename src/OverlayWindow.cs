@@ -131,6 +131,17 @@ namespace DesktopSnow
 
         public void Render(SnowSimulation sim, bool motionTrails = true, int memoryBudgetMb = 128)
         {
+            Render(sim, null, 0f, memoryBudgetMb, renderSnow: true);
+        }
+
+        public void Render(SnowSimulation sim, SnowSettings settings, float garlandTimeSec, bool renderSnow = true)
+        {
+            int memMb = settings != null ? settings.MemoryBudgetMb : 128;
+            Render(sim, settings, garlandTimeSec, memMb, renderSnow);
+        }
+
+        private void Render(SnowSimulation sim, SnowSettings settings, float garlandTimeSec, int memoryBudgetMb, bool renderSnow)
+        {
             if (IsDisposed || !IsHandleCreated || _dibBits == IntPtr.Zero) return;
             _clearedWhilePaused = false;
 
@@ -141,34 +152,50 @@ namespace DesktopSnow
             int ox = MonitorBounds.Left;
             int oy = MonitorBounds.Top;
 
-            // 1. Draw snowdrifts settled on window ledges & taskbar
-            IList<SurfaceState> surfaces = sim.GetMonitorSurfaces(MonitorIndex);
-            for (int i = 0; i < surfaces.Count; i++)
+            // 0. Draw festive garland along top edge of monitor before flakes so snow glides gently over glow
+            if (settings != null && settings.GarlandEnabled)
             {
-                DrawSurfaceDrift(dstBase, ox, oy, surfaces[i]);
+                GarlandRenderer.RenderMonitorGarland(
+                    MonitorIndex,
+                    dstBase,
+                    _width,
+                    _height,
+                    settings,
+                    garlandTimeSec,
+                    PushDirtyRect);
             }
 
-            // 2. Draw falling snowflakes (3 layers) cleanly without trailing smudges
-            int flakeCount;
-            Snowflake[] flakes = sim.GetFlakesUnsafe(out flakeCount);
-            for (int i = 0; i < flakeCount; i++)
+            if (renderSnow && sim != null)
             {
-                if (flakes[i].MonitorIndex != MonitorIndex) continue;
-                Snowflake f = flakes[i];
-                SnowflakeSprite sp = f.IsCrystal
-                    ? SpriteCache.GetCrystal(f.Angle)
-                    : SpriteCache.GetRadial(f.SpriteIndex);
-                int half = sp.Size >> 1;
+                // 1. Draw snowdrifts settled on window ledges & taskbar
+                IList<SurfaceState> surfaces = sim.GetMonitorSurfaces(MonitorIndex);
+                for (int i = 0; i < surfaces.Count; i++)
+                {
+                    DrawSurfaceDrift(dstBase, ox, oy, surfaces[i]);
+                }
 
-                int lx = (int)Math.Round(f.X) - ox - half;
-                int ly = (int)Math.Round(f.Y) - oy - half;
-                BlitSprite(dstBase, lx, ly, sp, f.Alpha);
-            }
+                // 2. Draw falling snowflakes (3 layers) cleanly without trailing smudges
+                int flakeCount;
+                Snowflake[] flakes = sim.GetFlakesUnsafe(out flakeCount);
+                for (int i = 0; i < flakeCount; i++)
+                {
+                    if (flakes[i].MonitorIndex != MonitorIndex) continue;
+                    Snowflake f = flakes[i];
+                    SnowflakeSprite sp = f.IsCrystal
+                        ? SpriteCache.GetCrystal(f.Angle)
+                        : SpriteCache.GetRadial(f.SpriteIndex);
+                    int half = sp.Size >> 1;
 
-            // 3. Draw crumbling snowman / shed debris if active on this monitor
-            if (sim.ActiveDebrisCount > 0)
-            {
-                DrawDebris(sim.Debris, ox, oy);
+                    int lx = (int)Math.Round(f.X) - ox - half;
+                    int ly = (int)Math.Round(f.Y) - oy - half;
+                    BlitSprite(dstBase, lx, ly, sp, f.Alpha);
+                }
+
+                // 3. Draw crumbling snowman / shed debris if active on this monitor
+                if (sim.ActiveDebrisCount > 0)
+                {
+                    DrawDebris(sim.Debris, ox, oy);
+                }
             }
 
             PresentLayered();

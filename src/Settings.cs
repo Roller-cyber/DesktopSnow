@@ -47,6 +47,15 @@ namespace DesktopSnow
         public int SnowmanScarfColorArgb { get; set; }
         public int SnowmanScarfStripeColorArgb { get; set; }
 
+        public bool GarlandEnabled { get; set; }
+        public int GarlandColorMode { get; set; }
+        public int GarlandCustomColorArgb { get; set; }
+        public int GarlandEffectMode { get; set; }
+        public int GarlandBrightnessPercent { get; set; }
+        public bool GarlandAutoResolution { get; set; }
+        public int GarlandTargetWidth { get; set; }
+        public int GarlandTargetHeight { get; set; }
+
         public bool AutoCheckUpdates { get; set; }
         public bool AutoInstallUpdates { get; set; }
         public string UpdateSource { get; set; }
@@ -85,6 +94,15 @@ namespace DesktopSnow
             SnowmanScarfColorArgb = unchecked((int)0xFFD73038);
             SnowmanScarfStripeColorArgb = unchecked((int)0xFFF8E1C3);
 
+            GarlandEnabled = true;
+            GarlandColorMode = 0;
+            GarlandCustomColorArgb = unchecked((int)0xFFFFAA3B);
+            GarlandEffectMode = 1;
+            GarlandBrightnessPercent = 90;
+            GarlandAutoResolution = true;
+            GarlandTargetWidth = 1920;
+            GarlandTargetHeight = 1080;
+
             AutoCheckUpdates = true;
             AutoInstallUpdates = false;
             UpdateSource = Updater.DefaultUpdateSource;
@@ -111,6 +129,11 @@ namespace DesktopSnow
             SnowmanLifetimeSec = ClampInt(SnowmanLifetimeSec, 10, 600);
             if (!Enum.IsDefined(typeof(SnowmanHatMode), SnowmanHatMode))
                 SnowmanHatMode = SnowmanHatMode.TopHat;
+            GarlandColorMode = ClampInt(GarlandColorMode, 0, 4);
+            GarlandEffectMode = ClampInt(GarlandEffectMode, 0, 4);
+            GarlandBrightnessPercent = ClampInt(GarlandBrightnessPercent, 30, 100);
+            GarlandTargetWidth = ClampInt(GarlandTargetWidth, 640, 7680);
+            GarlandTargetHeight = ClampInt(GarlandTargetHeight, 480, 4320);
             UpdateSource = (UpdateSource ?? "").Trim();
         }
 
@@ -233,6 +256,30 @@ namespace DesktopSnow
                         case "SnowmanScarfStripeColorArgb":
                             if (int.TryParse(val, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out iv)) settings.SnowmanScarfStripeColorArgb = iv;
                             break;
+                        case "GarlandEnabled":
+                            if (bool.TryParse(val, out bv)) settings.GarlandEnabled = bv;
+                            break;
+                        case "GarlandColorMode":
+                            if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv)) settings.GarlandColorMode = iv;
+                            break;
+                        case "GarlandCustomColorArgb":
+                            if (int.TryParse(val, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out iv)) settings.GarlandCustomColorArgb = iv;
+                            break;
+                        case "GarlandEffectMode":
+                            if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv)) settings.GarlandEffectMode = iv;
+                            break;
+                        case "GarlandBrightnessPercent":
+                            if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv)) settings.GarlandBrightnessPercent = iv;
+                            break;
+                        case "GarlandAutoResolution":
+                            if (bool.TryParse(val, out bv)) settings.GarlandAutoResolution = bv;
+                            break;
+                        case "GarlandTargetWidth":
+                            if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv)) settings.GarlandTargetWidth = iv;
+                            break;
+                        case "GarlandTargetHeight":
+                            if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv)) settings.GarlandTargetHeight = iv;
+                            break;
                         case "AutoCheckUpdates":
                             if (bool.TryParse(val, out bv)) settings.AutoCheckUpdates = bv;
                             break;
@@ -291,6 +338,14 @@ namespace DesktopSnow
                 sb.AppendLine("SnowmanHatColorArgb=" + SnowmanHatColorArgb.ToString("X8", CultureInfo.InvariantCulture));
                 sb.AppendLine("SnowmanScarfColorArgb=" + SnowmanScarfColorArgb.ToString("X8", CultureInfo.InvariantCulture));
                 sb.AppendLine("SnowmanScarfStripeColorArgb=" + SnowmanScarfStripeColorArgb.ToString("X8", CultureInfo.InvariantCulture));
+                sb.AppendLine("GarlandEnabled=" + GarlandEnabled);
+                sb.AppendLine("GarlandColorMode=" + GarlandColorMode.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("GarlandCustomColorArgb=" + GarlandCustomColorArgb.ToString("X8", CultureInfo.InvariantCulture));
+                sb.AppendLine("GarlandEffectMode=" + GarlandEffectMode.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("GarlandBrightnessPercent=" + GarlandBrightnessPercent.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("GarlandAutoResolution=" + GarlandAutoResolution);
+                sb.AppendLine("GarlandTargetWidth=" + GarlandTargetWidth.ToString(CultureInfo.InvariantCulture));
+                sb.AppendLine("GarlandTargetHeight=" + GarlandTargetHeight.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("AutoCheckUpdates=" + AutoCheckUpdates);
                 sb.AppendLine("AutoInstallUpdates=" + AutoInstallUpdates);
                 sb.AppendLine("UpdateSource=" + (UpdateSource ?? ""));

@@ -31,6 +31,15 @@ final class SnowSettings {
     var scarfColorHex: Int = 0xD73038
     var stripeColorHex: Int = 0xF8E1C3
 
+    var garlandEnabled: Bool = true
+    var garlandColorMode: Int = 0
+    var garlandCustomColorHex: Int = 0xFFAA3B
+    var garlandEffectMode: Int = 1
+    var garlandBrightness: Double = 90
+    var garlandAutoResolution: Bool = true
+    var garlandTargetWidth: Int = 1920
+    var garlandTargetHeight: Int = 1080
+
     var autoCheckUpdates: Bool = true
     var autoInstallUpdates: Bool = false
     var updateSource: String = Updater.defaultUpdateSource
@@ -85,6 +94,14 @@ final class SnowSettings {
         hatColorHex = 0x222630
         scarfColorHex = 0xD73038
         stripeColorHex = 0xF8E1C3
+        garlandEnabled = true
+        garlandColorMode = 0
+        garlandCustomColorHex = 0xFFAA3B
+        garlandEffectMode = 1
+        garlandBrightness = 90
+        garlandAutoResolution = true
+        garlandTargetWidth = 1920
+        garlandTargetHeight = 1080
         autoCheckUpdates = true
         autoInstallUpdates = false
         updateSource = Updater.defaultUpdateSource
@@ -157,6 +174,14 @@ final class SnowSettings {
         hatColorHex = iv("hatColorHex", hatColorHex)
         scarfColorHex = iv("scarfColorHex", scarfColorHex)
         stripeColorHex = iv("stripeColorHex", stripeColorHex)
+        garlandEnabled = bl("garlandEnabled", garlandEnabled)
+        garlandColorMode = iv("garlandColorMode", garlandColorMode)
+        garlandCustomColorHex = iv("garlandCustomColorHex", garlandCustomColorHex)
+        garlandEffectMode = iv("garlandEffectMode", garlandEffectMode)
+        garlandBrightness = dbl("garlandBrightness", garlandBrightness)
+        garlandAutoResolution = bl("garlandAutoResolution", garlandAutoResolution)
+        garlandTargetWidth = iv("garlandTargetWidth", garlandTargetWidth)
+        garlandTargetHeight = iv("garlandTargetHeight", garlandTargetHeight)
         autoCheckUpdates = bl("autoCheckUpdates", autoCheckUpdates)
         autoInstallUpdates = bl("autoInstallUpdates", autoInstallUpdates)
         if let rawSource = store.string(forKey: prefix + "updateSource") {
@@ -194,6 +219,14 @@ final class SnowSettings {
         store.set(hatColorHex, forKey: prefix + "hatColorHex")
         store.set(scarfColorHex, forKey: prefix + "scarfColorHex")
         store.set(stripeColorHex, forKey: prefix + "stripeColorHex")
+        store.set(garlandEnabled, forKey: prefix + "garlandEnabled")
+        store.set(garlandColorMode, forKey: prefix + "garlandColorMode")
+        store.set(garlandCustomColorHex, forKey: prefix + "garlandCustomColorHex")
+        store.set(garlandEffectMode, forKey: prefix + "garlandEffectMode")
+        store.set(garlandBrightness, forKey: prefix + "garlandBrightness")
+        store.set(garlandAutoResolution, forKey: prefix + "garlandAutoResolution")
+        store.set(garlandTargetWidth, forKey: prefix + "garlandTargetWidth")
+        store.set(garlandTargetHeight, forKey: prefix + "garlandTargetHeight")
         store.set(autoCheckUpdates, forKey: prefix + "autoCheckUpdates")
         store.set(autoInstallUpdates, forKey: prefix + "autoInstallUpdates")
         store.set(updateSource.trimmingCharacters(in: .whitespacesAndNewlines), forKey: prefix + "updateSource")
@@ -214,6 +247,13 @@ final class SnowSettings {
         snowmanMaxInterval = c(snowmanMaxInterval, snowmanMinInterval, 1200)
         snowmanLifetime = c(snowmanLifetime, 10, 600)
         if hatMode < 0 || hatMode > 2 { hatMode = 1 }
+        if garlandColorMode < 0 || garlandColorMode > 4 { garlandColorMode = 0 }
+        if garlandEffectMode < 0 || garlandEffectMode > 4 { garlandEffectMode = 1 }
+        garlandBrightness = c(garlandBrightness, 30, 100)
+        if garlandTargetWidth < 640 { garlandTargetWidth = 640 }
+        if garlandTargetWidth > 7680 { garlandTargetWidth = 7680 }
+        if garlandTargetHeight < 480 { garlandTargetHeight = 480 }
+        if garlandTargetHeight > 4320 { garlandTargetHeight = 4320 }
     }
 
     // MARK: Colors

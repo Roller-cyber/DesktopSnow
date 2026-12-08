@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var statusItem: NSStatusItem!
     private var enabledMenuItem: NSMenuItem!
+    private var garlandMenuItem: NSMenuItem!
     private var autoStartMenuItem: NSMenuItem!
     private var checkUpdatesMenuItem: NSMenuItem!
     private var pendingStartupUpdate: UpdateInfo?
@@ -21,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var lastFrameNs: UInt64 = DispatchTime.now().uptimeNanoseconds
     private var fpsWindowStartNs: UInt64 = DispatchTime.now().uptimeNanoseconds
+    private var garlandAnimTime: Double = 0
     private var fpsFrameAccum = 0
     private var measuredFps: Double = 0
     private var measuredRamMb: Double = 0
@@ -109,6 +111,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         enabledMenuItem.state = settings.enabled ? .on : .off
         menu.addItem(enabledMenuItem)
 
+        garlandMenuItem = NSMenuItem(title: "Гирлянда наверху экрана", action: #selector(toggleGarland), keyEquivalent: "")
+        garlandMenuItem.target = self
+        garlandMenuItem.state = settings.garlandEnabled ? .on : .off
+        menu.addItem(garlandMenuItem)
+
         let spawnItem = NSMenuItem(title: "Позвать снеговика сейчас", action: #selector(spawnSnowmanMenuAction), keyEquivalent: "")
         spawnItem.target = self
         menu.addItem(spawnItem)
@@ -184,6 +191,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.notifyChanged(saveImmediately: true)
     }
 
+    @objc private func toggleGarland() {
+        settings.garlandEnabled = !settings.garlandEnabled
+        settings.notifyChanged(saveImmediately: true)
+    }
+
     @objc private func spawnSnowmanMenuAction() {
         if !settings.enabled {
             settings.enabled = true
@@ -223,9 +235,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func checkUpdatesMenuAction() {
         if let pending = pendingStartupUpdate {
-            presentSettings(tabIndex: 3, triggerUpdateCheck: false, knownUpdate: pending)
+            presentSettings(tabIndex: 4, triggerUpdateCheck: false, knownUpdate: pending)
         } else {
-            presentSettings(tabIndex: 3, triggerUpdateCheck: true, knownUpdate: nil)
+            presentSettings(tabIndex: 4, triggerUpdateCheck: true, knownUpdate: nil)
         }
     }
 
@@ -290,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Позже")
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
-            presentSettings(tabIndex: 3, triggerUpdateCheck: false, knownUpdate: info)
+            presentSettings(tabIndex: 4, triggerUpdateCheck: false, knownUpdate: info)
         }
     }
 
@@ -310,6 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func applyLiveSettings() {
         enabledMenuItem?.state = settings.enabled ? .on : .off
+        garlandMenuItem?.state = settings.garlandEnabled ? .on : .off
         PacingStore.shared.setParams(uncapped: settings.uncappedFps, fps: settings.targetFps)
         sim?.updateConfig(makeSimConfig())
         snowman?.applySettingsChanged()
@@ -321,7 +334,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sim?.applyWindowSnapshot(snap)
         if !settings.enabled {
             snowman?.hideImmediate()
-            for ov in overlays { ov.renderBlank() }
+            if !settings.garlandEnabled {
+                for ov in overlays { ov.renderBlank() }
+            }
         }
     }
 
@@ -416,7 +431,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fpsWindowStartNs = now
         }
 
-        guard settings.enabled else { return }
+        guard settings.enabled || settings.garlandEnabled else { return }
+
+        garlandAnimTime += Double(dt)
+
+        if !settings.enabled {
+            windowPollAccum += dt
+            if windowPollAccum >= 0.30 {
+                windowPollAccum = 0
+                let snap = tracker.scan(
+                    settleOnWindows: false,
+                    settleOnBottom: false,
+                    pauseOnFullscreen: settings.pauseOnFullscreen
+                )
+                sim.applyWindowSnapshot(snap)
+            }
+            for ov in overlays {
+                if sim.isMonitorPaused(ov.monitorIndex) {
+                    ov.renderBlank()
+                } else {
+                    ov.render(sim: sim, settings: settings, animTime: garlandAnimTime, renderSnow: false)
+                }
+            }
+            return
+        }
 
         let mouseDown = (NSEvent.pressedMouseButtons & 1) != 0
         if mouseDown {
@@ -461,12 +499,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sim.step(dt: dt)
         snowman.step(dt: dt, isExternalDrag: mouseDown || isDraggingWindow)
 
-        let memMb = Int(settings.memoryBudgetMb)
         for ov in overlays {
             if sim.isMonitorPaused(ov.monitorIndex) {
                 ov.renderBlank()
             } else {
-                ov.render(sim: sim, memoryBudgetMb: memMb)
+                ov.render(sim: sim, settings: settings, animTime: garlandAnimTime, renderSnow: true)
             }
         }
 

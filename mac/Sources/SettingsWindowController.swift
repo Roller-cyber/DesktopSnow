@@ -264,6 +264,104 @@ private final class SnowmanPreviewNSView: NSView {
     }
 }
 
+private final class GarlandPreviewNSView: NSView {
+    private var animTime: Double = 0
+    private var timer: Timer?
+
+    override var isFlipped: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil && timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
+                guard let self = self else { return }
+                self.animTime += 0.04
+                self.needsDisplay = true
+            }
+        } else if window == nil {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.setFillColor(srgbCG(16 / 255, 21 / 255, 30 / 255))
+        ctx.fill(bounds)
+
+        let s = SnowSettings.shared
+        if !s.garlandEnabled {
+            let para = NSMutableParagraphStyle()
+            para.alignment = .center
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 12),
+                .foregroundColor: srgbColor(130 / 255, 150 / 255, 175 / 255),
+                .paragraphStyle: para
+            ]
+            ("Гирлянда выключена" as NSString).draw(in: CGRect(x: 0, y: (bounds.height - 16) * 0.5, width: bounds.width, height: 20), withAttributes: attrs)
+            return
+        }
+
+        let palettes: [[(CGFloat, CGFloat, CGFloat)]] = [
+            [(1.0, 59/255, 48/255), (1.0, 184/255, 32/255), (40/255, 212/255, 88/255), (58/255, 142/255, 1.0)],
+            [(1.0, 210/255, 122/255), (1.0, 229/255, 173/255), (1.0, 192/255, 88/255), (1.0, 238/255, 184/255)],
+            [(114/255, 210/255, 1.0), (1.0, 1.0, 1.0), (86/255, 164/255, 1.0), (184/255, 234/255, 1.0)],
+            [(1.0, 70/255, 184/255), (54/255, 236/255, 1.0), (158/255, 1.0, 60/255), (1.0, 210/255, 60/255)]
+        ]
+        let customHex = s.garlandCustomColorHex
+        let custRgb = (
+            CGFloat((customHex >> 16) & 0xFF) / 255.0,
+            CGFloat((customHex >> 8) & 0xFF) / 255.0,
+            CGFloat(customHex & 0xFF) / 255.0
+        )
+
+        let w = bounds.width
+        let bulbs = 11
+        let step = w / CGFloat(bulbs)
+        let archW = step * 4.0
+        let bright = CGFloat(s.garlandBrightness / 100.0)
+
+        ctx.setStrokeColor(srgbCG(32 / 255, 46 / 255, 40 / 255, 0.9))
+        ctx.setLineWidth(2.2)
+        for i in 0...120 {
+            let px = CGFloat(i) * w / 120.0
+            let u = px.truncatingRemainder(dividingBy: archW) / archW
+            let py = 6.0 + 13.0 * sin(u * .pi)
+            if i == 0 {
+                ctx.move(to: CGPoint(x: px, y: py))
+            } else {
+                ctx.addLine(to: CGPoint(x: px, y: py))
+            }
+        }
+        ctx.strokePath()
+
+        for i in 0..<bulbs {
+            let bx = (CGFloat(i) + 0.5) * step
+            let u = bx.truncatingRemainder(dividingBy: archW) / archW
+            let wy = 6.0 + 13.0 * sin(u * .pi)
+            let level = CGFloat(GarlandRenderer.computeBulbBrightness(index: i, effectMode: s.garlandEffectMode, t: animTime))
+            let rgb = (s.garlandColorMode >= 0 && s.garlandColorMode < palettes.count)
+                ? palettes[s.garlandColorMode][i & 3]
+                : custRgb
+
+            ctx.setFillColor(srgbCG(40 / 255, 54 / 255, 48 / 255))
+            ctx.fill(CGRect(x: bx - 2.5, y: wy, width: 5, height: 7))
+
+            let cy = wy + 13.0
+            let ha = min(0.7, max(0.0, level * bright * 0.45))
+            ctx.setFillColor(srgbCG(rgb.0, rgb.1, rgb.2, ha))
+            ctx.fillEllipse(in: CGRect(x: bx - 16, y: cy - 16, width: 32, height: 32))
+
+            let ba = min(1.0, max(0.28, 0.3 + 0.7 * level))
+            ctx.setFillColor(srgbCG(rgb.0, rgb.1, rgb.2, ba))
+            ctx.fillEllipse(in: CGRect(x: bx - 5.5, y: cy - 6.5, width: 11, height: 13))
+
+            ctx.setFillColor(srgbCG(1, 1, 1, min(0.9, ba)))
+            ctx.fillEllipse(in: CGRect(x: bx - 2.5, y: cy - 3.5, width: 5, height: 5))
+        }
+    }
+}
+
 // MARK: - Main Settings Window Controller (100% Pure AppKit, macOS 10.13+)
 
 final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
@@ -310,7 +408,21 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private var lblMemDetails: NSTextField!
     private var lblTelemetry: NSTextField!
 
-    // Tab 3 controls
+    // Tab 3 (Garland) controls
+    private var garlandPreviewView: GarlandPreviewNSView!
+    private var chkGarlandEnabled: NSButton!
+    private var popGarlandEffect: NSPopUpButton!
+    private var popGarlandColor: NSPopUpButton!
+    private var wellGarlandColor: NSColorWell!
+    private var slGarlandBright: ModernSliderView!
+    private var lblGarlandBrightVal: NSTextField!
+    private var chkGarlandAutoRes: NSButton!
+    private var popGarlandResPreset: NSPopUpButton!
+    private var tfGarlandW: NSTextField!
+    private var tfGarlandH: NSTextField!
+    private var lblGarlandResInfo: NSTextField!
+
+    // Tab 4 controls
     private var previewView: SnowmanPreviewNSView!
     private var btnPreviewBg: FlatButton!
     private var chkSnowman: NSButton!
@@ -350,7 +462,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         self.onRestartForUpdate = onRestartForUpdate
 
         let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 530, height: 615),
+            contentRect: CGRect(x: 0, y: 0, width: 560, height: 615),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -393,23 +505,24 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     private func buildUI() {
         guard let win = window else { return }
-        let root = FlippedView(frame: CGRect(x: 0, y: 0, width: 530, height: 615))
+        let root = FlippedView(frame: CGRect(x: 0, y: 0, width: 560, height: 615))
         root.wantsLayer = true
         root.layer?.backgroundColor = bgMain.cgColor
         win.contentView = root
 
         // Top tab bar
-        let tabBar = FlippedView(frame: CGRect(x: 0, y: 0, width: 530, height: 48))
+        let tabBar = FlippedView(frame: CGRect(x: 0, y: 0, width: 560, height: 48))
         tabBar.wantsLayer = true
         tabBar.layer?.backgroundColor = bgDark.cgColor
         root.addSubview(tabBar)
 
-        let titles = ["Снег и физика", "FPS и память", "Снеговик", "Обновления"]
+        let titles = ["Снег и физика", "FPS и память", "Гирлянда", "Снеговик", "Обновления"]
         let tabRects: [CGRect] = [
-            CGRect(x: 14, y: 9, width: 122, height: 30),
-            CGRect(x: 144, y: 9, width: 122, height: 30),
-            CGRect(x: 274, y: 9, width: 118, height: 30),
-            CGRect(x: 400, y: 9, width: 116, height: 30)
+            CGRect(x: 12, y: 9, width: 118, height: 30),
+            CGRect(x: 136, y: 9, width: 108, height: 30),
+            CGRect(x: 250, y: 9, width: 92, height: 30),
+            CGRect(x: 348, y: 9, width: 92, height: 30),
+            CGRect(x: 446, y: 9, width: 102, height: 30)
         ]
         for (i, title) in titles.enumerated() {
             let b = FlatButton(frame: tabRects[i])
@@ -423,23 +536,26 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
 
         // Pages
-        let pageRect = CGRect(x: 0, y: 48, width: 530, height: 513)
+        let pageRect = CGRect(x: 0, y: 48, width: 560, height: 513)
         let p0 = FlippedView(frame: pageRect)
         let p1 = FlippedView(frame: pageRect)
         let p2 = FlippedView(frame: pageRect)
         let p3 = FlippedView(frame: pageRect)
+        let p4 = FlippedView(frame: pageRect)
         buildSnowPage(p0)
         buildPerfPage(p1)
-        buildSnowmanPage(p2)
-        buildUpdatesPage(p3)
+        buildGarlandPage(p2)
+        buildSnowmanPage(p3)
+        buildUpdatesPage(p4)
         root.addSubview(p0)
         root.addSubview(p1)
         root.addSubview(p2)
         root.addSubview(p3)
-        pages = [p0, p1, p2, p3]
+        root.addSubview(p4)
+        pages = [p0, p1, p2, p3, p4]
 
         // Footer
-        let footer = FlippedView(frame: CGRect(x: 0, y: 561, width: 530, height: 54))
+        let footer = FlippedView(frame: CGRect(x: 0, y: 561, width: 560, height: 54))
         footer.wantsLayer = true
         footer.layer?.backgroundColor = srgbCG(18 / 255, 23 / 255, 33 / 255)
         root.addSubview(footer)
@@ -453,16 +569,16 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         btnQuit.action = #selector(quitTapped)
         footer.addSubview(btnQuit)
 
-        let hint = makeLabel("Применяется сразу", frame: CGRect(x: 172, y: 18, width: 135, height: 18), size: 11, color: srgbColor(135 / 255, 175 / 255, 215 / 255))
+        let hint = makeLabel("Применяется сразу", frame: CGRect(x: 176, y: 18, width: 145, height: 18), size: 11, color: srgbColor(135 / 255, 175 / 255, 215 / 255))
         footer.addSubview(hint)
 
-        let btnReset = FlatButton(frame: CGRect(x: 314, y: 12, width: 96, height: 30))
+        let btnReset = FlatButton(frame: CGRect(x: 342, y: 12, width: 96, height: 30))
         btnReset.title = "Сбросить"
         btnReset.target = self
         btnReset.action = #selector(resetTapped)
         footer.addSubview(btnReset)
 
-        let btnClose = FlatButton(frame: CGRect(x: 418, y: 12, width: 98, height: 30))
+        let btnClose = FlatButton(frame: CGRect(x: 446, y: 12, width: 100, height: 30))
         btnClose.title = "Закрыть"
         btnClose.fillColor = srgbColor(46 / 255, 124 / 255, 212 / 255)
         btnClose.strokeColor = srgbColor(76 / 255, 148 / 255, 232 / 255)
@@ -589,6 +705,113 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         lblTelemetry = makeLabel("", frame: CGRect(x: 14, y: 12, width: 464, height: 46), size: 12.5, color: srgbColor(185 / 255, 225 / 255, 255 / 255))
         lblTelemetry.font = NSFont.userFixedPitchFont(ofSize: 12.5) ?? NSFont.systemFont(ofSize: 12.5)
         telBox.addSubview(lblTelemetry)
+    }
+
+    private func buildGarlandPage(_ p: NSView) {
+        var y: CGFloat = 14
+        addHeader(p, "Гирлянда наверху экрана", y: &y)
+
+        chkGarlandEnabled = addCheckbox(p, "Показывать праздничную гирлянду наверху экрана", y: &y, action: #selector(checkboxChanged))
+
+        garlandPreviewView = GarlandPreviewNSView(frame: CGRect(x: 18, y: y, width: 524, height: 64))
+        garlandPreviewView.wantsLayer = true
+        garlandPreviewView.layer?.cornerRadius = 5
+        garlandPreviewView.layer?.borderWidth = 1
+        garlandPreviewView.layer?.borderColor = srgbCG(46 / 255, 58 / 255, 78 / 255)
+        p.addSubview(garlandPreviewView)
+        y += 76
+
+        p.addSubview(makeLabel("Режим свечения:", frame: CGRect(x: 18, y: y + 4, width: 195, height: 20), size: 12.5, color: textMain))
+        popGarlandEffect = NSPopUpButton(frame: CGRect(x: 222, y: y, width: 320, height: 26), pullsDown: false)
+        popGarlandEffect.addItems(withTitles: [
+            "Постоянное мягкое свечение",
+            "Мягкое переливание",
+            "Бегущие огоньки",
+            "Волна яркости",
+            "Искристое мерцание"
+        ])
+        popGarlandEffect.target = self
+        popGarlandEffect.action = #selector(garlandEffectChanged)
+        p.addSubview(popGarlandEffect)
+        y += 32
+
+        p.addSubview(makeLabel("Цвет лампочек:", frame: CGRect(x: 18, y: y + 4, width: 195, height: 20), size: 12.5, color: textMain))
+        popGarlandColor = NSPopUpButton(frame: CGRect(x: 222, y: y, width: 320, height: 26), pullsDown: false)
+        popGarlandColor.addItems(withTitles: [
+            "Разноцветная (Классика)",
+            "Тёплый белый (Уют)",
+            "Холодная зима (Лёд)",
+            "Праздничный неон",
+            "Свой цвет"
+        ])
+        popGarlandColor.target = self
+        popGarlandColor.action = #selector(garlandColorModeChanged)
+        p.addSubview(popGarlandColor)
+        y += 34
+
+        p.addSubview(makeLabel("Свой цвет:", frame: CGRect(x: 18, y: y + 4, width: 195, height: 20), size: 12.5, color: textMain))
+        wellGarlandColor = NSColorWell(frame: CGRect(x: 222, y: y, width: 48, height: 24))
+        wellGarlandColor.tag = 4
+        wellGarlandColor.target = self
+        wellGarlandColor.action = #selector(colorWellChanged(_:))
+        p.addSubview(wellGarlandColor)
+
+        let garlandPresets = [0xFFAA3B, 0xFF3B30, 0x28D458, 0x3A8EFF, 0xFF46B8]
+        for (i, hex) in garlandPresets.enumerated() {
+            let sw = FlatButton(frame: CGRect(x: CGFloat(280 + i * 31), y: y + 1, width: 25, height: 22))
+            sw.fillColor = SnowSettings.nsColor(hex: hex)
+            sw.strokeColor = srgbColor(120 / 255, 145 / 255, 175 / 255)
+            sw.tag = (4 << 24) | hex
+            sw.target = self
+            sw.action = #selector(swatchTapped(_:))
+            p.addSubview(sw)
+        }
+        y += 34
+
+        (slGarlandBright, lblGarlandBrightVal) = addSliderRow(p, "Яркость свечения:", min: 30, max: 100, step: 5, minLbl: "30%", maxLbl: "100%", y: &y) { [weak self] v in
+            self?.settings.garlandBrightness = v
+            self?.refreshLabels()
+            self?.garlandPreviewView.needsDisplay = true
+            self?.settings.notifyChanged()
+        }
+
+        y += 4
+        addHeader(p, "Подстройка под разрешение экрана", y: &y)
+
+        chkGarlandAutoRes = addCheckbox(p, "Автоматически подстраивать под разрешение монитора", y: &y, action: #selector(checkboxChanged))
+
+        p.addSubview(makeLabel("Пресет разрешения:", frame: CGRect(x: 18, y: y + 4, width: 195, height: 20), size: 12.5, color: textMain))
+        popGarlandResPreset = NSPopUpButton(frame: CGRect(x: 222, y: y, width: 320, height: 26), pullsDown: false)
+        popGarlandResPreset.addItems(withTitles: [
+            "Авто (по монитору)",
+            "1280 × 720 (HD)",
+            "1366 × 768 (Ноутбук)",
+            "1920 × 1080 (Full HD)",
+            "2560 × 1440 (2K QHD)",
+            "3840 × 2160 (4K UHD)",
+            "Своё разрешение"
+        ])
+        popGarlandResPreset.target = self
+        popGarlandResPreset.action = #selector(garlandResPresetChanged)
+        p.addSubview(popGarlandResPreset)
+        y += 32
+
+        p.addSubview(makeLabel("Разрешение (Ш × В, px):", frame: CGRect(x: 18, y: y + 4, width: 195, height: 20), size: 12.5, color: textMain))
+        tfGarlandW = makeField(frame: CGRect(x: 222, y: y, width: 78, height: 24))
+        p.addSubview(tfGarlandW)
+        p.addSubview(makeLabel("×", frame: CGRect(x: 305, y: y + 4, width: 16, height: 20), size: 12.5, color: textMain))
+        tfGarlandH = makeField(frame: CGRect(x: 322, y: y, width: 78, height: 24))
+        p.addSubview(tfGarlandH)
+        y += 34
+
+        let resBox = FlippedView(frame: CGRect(x: 18, y: y, width: 524, height: 46))
+        resBox.wantsLayer = true
+        resBox.layer?.backgroundColor = bgDark.cgColor
+        resBox.layer?.cornerRadius = 5
+        p.addSubview(resBox)
+
+        lblGarlandResInfo = makeLabel("", frame: CGRect(x: 12, y: 6, width: 500, height: 34), size: 11.5, color: textSub)
+        resBox.addSubview(lblGarlandResInfo)
     }
 
     private func buildSnowmanPage(_ p: NSView) {
@@ -869,12 +1092,32 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         tfMaxSec.stringValue = "\(Int(settings.snowmanMaxInterval.rounded()))"
         tfLifeSec.stringValue = "\(Int(settings.snowmanLifetime.rounded()))"
 
+        chkGarlandEnabled.state = settings.garlandEnabled ? .on : .off
+        popGarlandEffect.selectItem(at: max(0, min(4, settings.garlandEffectMode)))
+        popGarlandColor.selectItem(at: max(0, min(4, settings.garlandColorMode)))
+        wellGarlandColor.color = SnowSettings.nsColor(hex: settings.garlandCustomColorHex)
+        slGarlandBright.value = settings.garlandBrightness
+        chkGarlandAutoRes.state = settings.garlandAutoResolution ? .on : .off
+        let screenInfo = currentPrimaryScreenMetrics()
+        if settings.garlandAutoResolution {
+            tfGarlandW.stringValue = "\(screenInfo.physW)"
+            tfGarlandH.stringValue = "\(screenInfo.physH)"
+            popGarlandResPreset.selectItem(at: 0)
+        } else {
+            tfGarlandW.stringValue = "\(settings.garlandTargetWidth)"
+            tfGarlandH.stringValue = "\(settings.garlandTargetHeight)"
+            selectMatchingGarlandResPreset(w: settings.garlandTargetWidth, h: settings.garlandTargetHeight)
+        }
+        tfGarlandW.isEnabled = !settings.garlandAutoResolution
+        tfGarlandH.isEnabled = !settings.garlandAutoResolution
+
         chkAutoCheckUpdates.state = settings.autoCheckUpdates ? .on : .off
         chkAutoInstallUpdates.state = settings.autoInstallUpdates ? .on : .off
         tfUpdateSource.stringValue = settings.updateSource
 
         refreshLabels()
         previewView.needsDisplay = true
+        garlandPreviewView.needsDisplay = true
     }
 
     private func refreshLabels() {
@@ -891,6 +1134,43 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         let debrisCap = mem >= 512 ? 2048 : (mem >= 256 ? 1024 : (mem >= 128 ? 384 : 128))
         let dirtyCap = mem >= 512 ? 65_536 : (mem >= 256 ? 32_768 : (mem >= 128 ? 16_384 : 4_096))
         lblMemDetails.stringValue = "Кристаллов в кэше: \(rotFrames) ракурсов  •  Пул осколков: \(debrisCap)  •  Буфер: \(dirtyCap)"
+
+        lblGarlandBrightVal.stringValue = "\(Int(settings.garlandBrightness.rounded()))%"
+        let scr = currentPrimaryScreenMetrics()
+        let gl = GarlandRenderer.computeLayout(
+            monitorWidthPx: scr.canvasW,
+            monitorHeightPx: scr.canvasH,
+            backingScale: scr.backingScale,
+            autoResolution: settings.garlandAutoResolution,
+            targetWidth: settings.garlandTargetWidth,
+            targetHeight: settings.garlandTargetHeight
+        )
+        let resMode = settings.garlandAutoResolution
+            ? "Авто (\(gl.referenceWidth)×\(gl.referenceHeight))"
+            : "\(gl.referenceWidth)×\(gl.referenceHeight)"
+        lblGarlandResInfo.stringValue = String(
+            format: "Твой экран: %d×%d  •  Расчёт под: %@\nМасштаб гирлянды: %.2fx  •  Лампочек на экране: %d",
+            scr.physW, scr.physH, resMode, gl.scale, gl.bulbX.count
+        )
+    }
+
+    private func currentPrimaryScreenMetrics() -> (canvasW: Int, canvasH: Int, backingScale: Double, physW: Int, physH: Int) {
+        let scr = NSScreen.main ?? NSScreen.screens.first
+        let cw = max(320, Int((scr?.frame.width ?? 1440).rounded()))
+        let ch = max(240, Int((scr?.frame.height ?? 900).rounded()))
+        let bs = Double(max(1.0, scr?.backingScaleFactor ?? 1.0))
+        let pw = Int((Double(cw) * bs).rounded())
+        let ph = Int((Double(ch) * bs).rounded())
+        return (cw, ch, bs, pw, ph)
+    }
+
+    private func selectMatchingGarlandResPreset(w: Int, h: Int) {
+        if w == 1280 && h == 720 { popGarlandResPreset.selectItem(at: 1) }
+        else if w == 1366 && h == 768 { popGarlandResPreset.selectItem(at: 2) }
+        else if w == 1920 && h == 1080 { popGarlandResPreset.selectItem(at: 3) }
+        else if w == 2560 && h == 1440 { popGarlandResPreset.selectItem(at: 4) }
+        else if w == 3840 && h == 2160 { popGarlandResPreset.selectItem(at: 5) }
+        else { popGarlandResPreset.selectItem(at: 6) }
     }
 
     private func refreshTelemetry() {
@@ -929,9 +1209,78 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         tfFps.isEnabled = !settings.uncappedFps
         settings.snowmanEnabled = chkSnowman.state == .on
         settings.randomColors = chkRandomColors.state == .on
+        settings.garlandEnabled = chkGarlandEnabled.state == .on
+        let wasAuto = settings.garlandAutoResolution
+        let nextAuto = chkGarlandAutoRes.state == .on
+        settings.garlandAutoResolution = nextAuto
+        if nextAuto && !wasAuto {
+            let scr = currentPrimaryScreenMetrics()
+            suppressUI = true
+            popGarlandResPreset.selectItem(at: 0)
+            tfGarlandW.stringValue = "\(scr.physW)"
+            tfGarlandH.stringValue = "\(scr.physH)"
+            suppressUI = false
+        } else if !nextAuto && wasAuto {
+            suppressUI = true
+            selectMatchingGarlandResPreset(w: settings.garlandTargetWidth, h: settings.garlandTargetHeight)
+            tfGarlandW.stringValue = "\(settings.garlandTargetWidth)"
+            tfGarlandH.stringValue = "\(settings.garlandTargetHeight)"
+            suppressUI = false
+        }
+        tfGarlandW.isEnabled = !nextAuto
+        tfGarlandH.isEnabled = !nextAuto
         settings.autoCheckUpdates = chkAutoCheckUpdates.state == .on
         settings.autoInstallUpdates = chkAutoInstallUpdates.state == .on
         previewView.needsDisplay = true
+        garlandPreviewView.needsDisplay = true
+        refreshLabels()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func garlandEffectChanged() {
+        guard !suppressUI else { return }
+        settings.garlandEffectMode = max(0, min(4, popGarlandEffect.indexOfSelectedItem))
+        garlandPreviewView.needsDisplay = true
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func garlandColorModeChanged() {
+        guard !suppressUI else { return }
+        settings.garlandColorMode = max(0, min(4, popGarlandColor.indexOfSelectedItem))
+        garlandPreviewView.needsDisplay = true
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func garlandResPresetChanged() {
+        guard !suppressUI else { return }
+        let idx = popGarlandResPreset.indexOfSelectedItem
+        suppressUI = true
+        if idx == 0 {
+            settings.garlandAutoResolution = true
+            chkGarlandAutoRes.state = .on
+            let scr = currentPrimaryScreenMetrics()
+            tfGarlandW.stringValue = "\(scr.physW)"
+            tfGarlandH.stringValue = "\(scr.physH)"
+            tfGarlandW.isEnabled = false
+            tfGarlandH.isEnabled = false
+        } else {
+            settings.garlandAutoResolution = false
+            chkGarlandAutoRes.state = .off
+            tfGarlandW.isEnabled = true
+            tfGarlandH.isEnabled = true
+            switch idx {
+            case 1: settings.garlandTargetWidth = 1280; settings.garlandTargetHeight = 720
+            case 2: settings.garlandTargetWidth = 1366; settings.garlandTargetHeight = 768
+            case 3: settings.garlandTargetWidth = 1920; settings.garlandTargetHeight = 1080
+            case 4: settings.garlandTargetWidth = 2560; settings.garlandTargetHeight = 1440
+            case 5: settings.garlandTargetWidth = 3840; settings.garlandTargetHeight = 2160
+            default: break
+            }
+            tfGarlandW.stringValue = "\(settings.garlandTargetWidth)"
+            tfGarlandH.stringValue = "\(settings.garlandTargetHeight)"
+        }
+        suppressUI = false
+        refreshLabels()
         settings.notifyChanged(saveImmediately: true)
     }
 
@@ -971,11 +1320,20 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         case 1: settings.hatColorHex = hex
         case 2: settings.scarfColorHex = hex
         case 3: settings.stripeColorHex = hex
+        case 4:
+            settings.garlandCustomColorHex = hex
+            settings.garlandColorMode = 4
+            suppressUI = true
+            popGarlandColor.selectItem(at: 4)
+            suppressUI = false
+            garlandPreviewView.needsDisplay = true
         default: break
         }
-        settings.randomColors = false
-        chkRandomColors.state = .off
-        previewView.needsDisplay = true
+        if sender.tag != 4 {
+            settings.randomColors = false
+            chkRandomColors.state = .off
+            previewView.needsDisplay = true
+        }
         settings.notifyChanged()
     }
 
@@ -987,6 +1345,16 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         case 1: settings.hatColorHex = hex; wellHat.color = col
         case 2: settings.scarfColorHex = hex; wellScarf.color = col
         case 3: settings.stripeColorHex = hex; wellStripe.color = col
+        case 4:
+            settings.garlandCustomColorHex = hex
+            settings.garlandColorMode = 4
+            wellGarlandColor.color = col
+            suppressUI = true
+            popGarlandColor.selectItem(at: 4)
+            suppressUI = false
+            garlandPreviewView.needsDisplay = true
+            settings.notifyChanged(saveImmediately: true)
+            return
         default: break
         }
         settings.randomColors = false
@@ -1170,6 +1538,28 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                 suppressUI = false
             }
             settings.notifyChanged()
+        } else if tf === tfGarlandW {
+            settings.garlandAutoResolution = false
+            settings.garlandTargetWidth = Int(v.rounded())
+            settings.clamp()
+            suppressUI = true
+            chkGarlandAutoRes.state = .off
+            selectMatchingGarlandResPreset(w: settings.garlandTargetWidth, h: settings.garlandTargetHeight)
+            if clampBack { tfGarlandW.stringValue = "\(settings.garlandTargetWidth)" }
+            suppressUI = false
+            refreshLabels()
+            settings.notifyChanged(saveImmediately: clampBack)
+        } else if tf === tfGarlandH {
+            settings.garlandAutoResolution = false
+            settings.garlandTargetHeight = Int(v.rounded())
+            settings.clamp()
+            suppressUI = true
+            chkGarlandAutoRes.state = .off
+            selectMatchingGarlandResPreset(w: settings.garlandTargetWidth, h: settings.garlandTargetHeight)
+            if clampBack { tfGarlandH.stringValue = "\(settings.garlandTargetHeight)" }
+            suppressUI = false
+            refreshLabels()
+            settings.notifyChanged(saveImmediately: clampBack)
         }
     }
 }

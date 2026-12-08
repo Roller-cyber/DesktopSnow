@@ -39,9 +39,12 @@ namespace DesktopSnow
         private readonly NotifyIcon _trayIcon;
         private readonly Icon _appIcon;
         private readonly ToolStripMenuItem _miEnabled;
+        private readonly ToolStripMenuItem _miGarland;
         private readonly ToolStripMenuItem _miAutoStart;
+        private bool _suppressTrayEvents;
         private readonly System.Windows.Forms.Timer _frameTimer;
         private readonly Stopwatch _clock = new Stopwatch();
+        private float _garlandAnimTimeSec;
         private readonly Process _selfProcess = Process.GetCurrentProcess();
 
         private Thread _highFpsThread;
@@ -96,8 +99,24 @@ namespace DesktopSnow
                 if (!_settings.Enabled)
                 {
                     _snowman.HideImmediate();
-                    RenderBlankAll();
+                    if (!_settings.GarlandEnabled)
+                        RenderBlankAll();
                 }
+            };
+
+            _miGarland = new ToolStripMenuItem("Гирлянда наверху экрана")
+            {
+                Checked = _settings.GarlandEnabled,
+                CheckOnClick = true
+            };
+            _miGarland.CheckedChanged += (s, e) =>
+            {
+                if (_suppressTrayEvents) return;
+                _settings.GarlandEnabled = _miGarland.Checked;
+                _settings.Save();
+                UpdateTrayTooltip();
+                if (!_settings.Enabled && !_settings.GarlandEnabled)
+                    RenderBlankAll();
             };
 
             var miSpawnSnowman = new ToolStripMenuItem("Позвать снеговика сейчас");
@@ -131,6 +150,7 @@ namespace DesktopSnow
 
             var menu = new ContextMenuStrip();
             menu.Items.Add(_miEnabled);
+            menu.Items.Add(_miGarland);
             menu.Items.Add(miSpawnSnowman);
             menu.Items.Add(miShake);
             menu.Items.Add(new ToolStripSeparator());
@@ -151,7 +171,7 @@ namespace DesktopSnow
             {
                 if (_balloonPendingUpdate != null)
                 {
-                    OpenSettings(tabIndex: 3, knownUpdate: _balloonPendingUpdate);
+                    OpenSettings(tabIndex: 4, knownUpdate: _balloonPendingUpdate);
                 }
             };
             UpdateTrayTooltip();
@@ -236,9 +256,10 @@ namespace DesktopSnow
 
         private void UpdateTrayTooltip()
         {
-            _trayIcon.Text = _settings.Enabled
-                ? "DesktopSnow — снег включён"
-                : "DesktopSnow — на паузе";
+            if (_settings.Enabled || _settings.GarlandEnabled)
+                _trayIcon.Text = "DesktopSnow — включён";
+            else
+                _trayIcon.Text = "DesktopSnow — на паузе";
         }
 
         private void StopHighFpsLoop()
@@ -426,8 +447,34 @@ namespace DesktopSnow
                 _measuredRamMb = _selfProcess.WorkingSet64 / (1024.0 * 1024.0);
             }
 
-            if (!_settings.Enabled)
+            if (!_settings.Enabled && !_settings.GarlandEnabled)
                 return;
+
+            _garlandAnimTimeSec += dt;
+
+            if (!_settings.Enabled)
+            {
+                _windowPollAccum += dt;
+                if (_windowPollAccum >= 0.30f)
+                {
+                    _windowPollAccum = 0f;
+                    WindowScanSnapshot snap = _tracker.Scan(
+                        _sim.Monitors,
+                        _workingAreas,
+                        false,
+                        false,
+                        _settings.PauseOnFullscreen);
+                    _sim.ApplyWindowSnapshot(snap);
+                }
+                for (int i = 0; i < _overlays.Count; i++)
+                {
+                    if (_sim.IsMonitorPaused(i))
+                        _overlays[i].RenderBlank();
+                    else
+                        _overlays[i].Render(_sim, _settings, _garlandAnimTimeSec, renderSnow: false);
+                }
+                return;
+            }
 
             IntPtr moveHwnd, captureHwnd;
             bool inMoveSize = NativeMethods.IsWindowMoveSizeActive(out moveHwnd, out captureHwnd);
@@ -507,14 +554,12 @@ namespace DesktopSnow
             _snowman.Step(dt);
 
             // Always present at full configured FPS — never drop FPS during drags
-            bool trails = false;
-            int memMb = _settings.MemoryBudgetMb;
             for (int i = 0; i < _overlays.Count; i++)
             {
                 if (_sim.IsMonitorPaused(i))
                     _overlays[i].RenderBlank();
                 else
-                    _overlays[i].Render(_sim, trails, memMb);
+                    _overlays[i].Render(_sim, _settings, _garlandAnimTimeSec, renderSnow: true);
             }
 
             if (!isDraggingWindow && !anyCapture)
@@ -612,7 +657,7 @@ namespace DesktopSnow
 
         private void OpenUpdatesFromTray()
         {
-            OpenSettings(tabIndex: 3, triggerCheck: true);
+            OpenSettings(tabIndex: 4, triggerCheck: true);
         }
 
         private void OpenSettings()
@@ -642,9 +687,18 @@ namespace DesktopSnow
                 {
                     updated.Enabled = _settings.Enabled;
                     _settings = updated;
+                    _suppressTrayEvents = true;
+                    _miGarland.Checked = _settings.GarlandEnabled;
+                    _suppressTrayEvents = false;
+                    UpdateTrayTooltip();
                     ApplyTimerCadence();
                     _sim.UpdateSettings(_settings);
                     _snowman.UpdateSettings(_settings);
+                    if (!_settings.Enabled && !_settings.GarlandEnabled)
+                    {
+                        RenderBlankAll();
+                        return;
+                    }
                     WindowScanSnapshot snap = _tracker.Scan(
                         _sim.Monitors,
                         _workingAreas,

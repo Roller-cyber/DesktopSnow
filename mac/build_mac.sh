@@ -25,6 +25,7 @@ SWIFT_FILES=(
     "$SRC_DIR/Settings.swift"
     "$SRC_DIR/Updater.swift"
     "$SRC_DIR/SpriteCache.swift"
+    "$SRC_DIR/GarlandRenderer.swift"
     "$SRC_DIR/WindowTracker.swift"
     "$SRC_DIR/SnowSimulation.swift"
     "$SRC_DIR/OverlayWindow.swift"

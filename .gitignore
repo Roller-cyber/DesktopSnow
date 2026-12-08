@@ -1,0 +1,14 @@
+# Build artifacts (published cleanly via GitHub Releases)
+bin/
+dist/
+obj/
+mac/dist/
+mac/.build_tmp/
+tests/*.exe
+
+# OS / IDE clutter
+.DS_Store
+Thumbs.db
+.vs/
+*.user
+*.suo

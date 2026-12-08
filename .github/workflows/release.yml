@@ -1,0 +1,195 @@
+name: Release DesktopSnow (Windows + macOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия релиза (например 1.2.1; пусто = взять из тега или исходников)'
+        required: false
+        default: ''
+      publish_release:
+        description: 'Опубликовать GitHub Release (для автообновлений по сети)'
+        type: boolean
+        required: true
+        default: true
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.prep.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Windows updater version and repository source
+        id: prep
+        shell: pwsh
+        run: |
+          $updaterPath = "src/Updater.cs"
+          $content = [System.IO.File]::ReadAllText($updaterPath, [System.Text.Encoding]::UTF8)
+
+          $ver = "${{ github.event.inputs.version }}".Trim().TrimStart('v', 'V')
+          if ([string]::IsNullOrWhiteSpace($ver) -and "${{ github.ref }}" -like "refs/tags/v*") {
+            $ver = "${{ github.ref_name }}".Trim().TrimStart('v', 'V')
+          }
+          if ([string]::IsNullOrWhiteSpace($ver)) {
+            if ($content -match 'CurrentVersion\s*=\s*"([^"]+)"') {
+              $ver = $matches[1]
+            } else {
+              $ver = "1.2.0"
+            }
+          }
+
+          $repo = "${{ github.repository }}"
+          $content = [System.Text.RegularExpressions.Regex]::Replace(
+            $content,
+            'public const string CurrentVersion = "[^"]*";',
+            "public const string CurrentVersion = `"$ver`";"
+          )
+          $content = [System.Text.RegularExpressions.Regex]::Replace(
+            $content,
+            'public const string DefaultUpdateSource = "[^"]*";',
+            "public const string DefaultUpdateSource = `"$repo`";"
+          )
+          [System.IO.File]::WriteAllText($updaterPath, $content, (New-Object System.Text.UTF8Encoding($false)))
+
+          if ($ver -match '^\d+\.\d+\.\d+$') {
+            $asmPath = "src/AssemblyInfo.cs"
+            $asm = [System.IO.File]::ReadAllText($asmPath, [System.Text.Encoding]::UTF8)
+            $asm = [System.Text.RegularExpressions.Regex]::Replace($asm, 'AssemblyVersion\("[^"]+"\)', "AssemblyVersion(`"$ver.0`")")
+            $asm = [System.Text.RegularExpressions.Regex]::Replace($asm, 'AssemblyFileVersion\("[^"]+"\)', "AssemblyFileVersion(`"$ver.0`")")
+            [System.IO.File]::WriteAllText($asmPath, $asm, (New-Object System.Text.UTF8Encoding($false)))
+          }
+
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Configured Windows version=$ver updateSource=$repo"
+
+      - name: Run Windows unit & updater tests
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          $srcFiles = Get-ChildItem "src\*.cs" | Where-Object { $_.Name -ne 'Program.cs' } | ForEach-Object { $_.FullName }
+          $testExe = "$env:TEMP\SnowTests.exe"
+          & $csc /nologo /utf8output /codepage:65001 /target:exe /platform:anycpu /optimize+ /unsafe+ /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll "/out:$testExe" "tests\SnowTests.cs" @srcFiles
+          if ($LASTEXITCODE -ne 0) { throw "Test compilation failed" }
+          & $testExe
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+
+      - name: Build Windows executables
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File ".\build.ps1"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DesktopSnow-Windows
+          path: |
+            dist/DesktopSnow.exe
+            dist/DesktopSnow-Windows.zip
+
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure macOS updater version and repository source
+        env:
+          INPUT_VER: ${{ github.event.inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          VER="$(echo "${INPUT_VER}" | sed 's/^[vV]//' | tr -d '[:space:]')"
+          if [ -z "$VER" ] && [ "$IS_TAG" = "true" ]; then
+            VER="$(echo "${REF_NAME}" | sed 's/^[vV]//' | tr -d '[:space:]')"
+          fi
+          if [ -z "$VER" ]; then
+            VER="$(sed -n 's/.*static let currentVersion = "\([^"]*\)".*/\1/p' mac/Sources/Updater.swift | head -n 1)"
+            VER="${VER:-1.2.0}"
+          fi
+
+          export VER REPO_SLUG
+          python3 -c 'import os, re; ver, repo, p = os.environ["VER"], os.environ["REPO_SLUG"], "mac/Sources/Updater.swift"; txt = open(p, encoding="utf-8").read(); txt = re.sub(r"static let currentVersion = \"[^\"]*\"", f"static let currentVersion = \"{ver}\"", txt); txt = re.sub(r"static let defaultUpdateSource = \"[^\"]*\"", f"static let defaultUpdateSource = \"{repo}\"", txt); open(p, "w", encoding="utf-8", newline="\n").write(txt)'
+
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VER}" mac/Info.plist
+          echo "Configured macOS version=${VER} updateSource=${REPO_SLUG}"
+
+      - name: Select Xcode 15.x if available for macOS 10.13 High Sierra back-deployment
+        run: |
+          if [ -d "/Applications/Xcode_15.4.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_15.4.app/Contents/Developer
+          elif [ -d "/Applications/Xcode_15.2.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_15.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+          swiftc --version
+
+      - name: Build Universal DesktopSnow.app (macOS 10.13+ Intel + Apple Silicon)
+        run: |
+          chmod +x mac/build_mac.sh
+          ./mac/build_mac.sh
+
+      - name: Verify Universal binary and bundled Swift runtime
+        run: |
+          file mac/dist/DesktopSnow.app/Contents/MacOS/DesktopSnow
+          ls -la mac/dist/DesktopSnow.app/Contents/Frameworks/ || true
+
+      - name: Upload DesktopSnow-macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DesktopSnow-macOS
+          path: mac/dist/DesktopSnow-macOS.zip
+
+  publish-release:
+    needs: [build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Prepare release assets & SHA256SUMS.txt
+        env:
+          VER: ${{ needs.build-windows.outputs.version }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          mkdir -p release_assets
+          cp artifacts/DesktopSnow-Windows/DesktopSnow.exe release_assets/DesktopSnow.exe
+          cp artifacts/DesktopSnow-Windows/DesktopSnow-Windows.zip release_assets/DesktopSnow-Windows.zip
+          cp artifacts/DesktopSnow-macOS/DesktopSnow-macOS.zip release_assets/DesktopSnow-macOS.zip
+
+          cd release_assets
+          sha256sum DesktopSnow.exe DesktopSnow-Windows.zip DesktopSnow-macOS.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+          WIN_SHA="$(awk '/DesktopSnow\.exe$/ {print $1}' SHA256SUMS.txt)"
+          MAC_SHA="$(awk '/DesktopSnow-macOS\.zip$/ {print $1}' SHA256SUMS.txt)"
+          export VER REPO_SLUG WIN_SHA MAC_SHA
+          python3 -c 'import json, os; ver, repo = os.environ["VER"], os.environ["REPO_SLUG"]; tag = "v" + ver; doc = {"version": ver, "windowsUrl": f"https://github.com/{repo}/releases/download/{tag}/DesktopSnow.exe", "windowsSha256": os.environ["WIN_SHA"], "macUrl": f"https://github.com/{repo}/releases/download/{tag}/DesktopSnow-macOS.zip", "macSha256": os.environ["MAC_SHA"], "notes": f"Release {tag} (Windows AnyCPU + macOS Universal 10.13+)"}; open("version.json", "w", encoding="utf-8", newline="\n").write(json.dumps(doc, ensure_ascii=False, indent=2) + "\n")'
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VER: ${{ needs.build-windows.outputs.version }}
+        run: |
+          TAG="v${VER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release_assets/* --clobber
+          else
+            gh release create "$TAG" release_assets/* \
+              --target "${{ github.sha }}" \
+              --title "DesktopSnow $TAG" \
+              --generate-notes
+          fi

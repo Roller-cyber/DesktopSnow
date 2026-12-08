@@ -7,8 +7,8 @@
 - Сборка: `powershell -ExecutionPolicy Bypass -File .\build.ps1`
 - Готовые файлы для отправки: `dist\DesktopSnow.exe` и `dist\DesktopSnow-Windows.zip`
 
-## Версия для macOS (macOS 10.13 High Sierra+, Intel + Apple Silicon)
-- Папка исходников: `mac/` (чистый `AppKit` + `CoreGraphics`, адаптирована в т.ч. для MacBook Air 2010 и всех Mac 2010–2025+)
+## Версия для macOS (macOS 10.15 Catalina+, Intel + Apple Silicon)
+- Папка исходников: `mac/` (чистый `AppKit` + `CoreGraphics`, универсальный бинарник Intel + M1–M4 без тяжёлых встроенных рантаймов — ~1 МБ)
 - Архив исходников для сборки на Mac: `dist\DesktopSnow-macOS-Source.zip`
 - Подробная инструкция по скачиванию и сборке: см. [mac/README_MAC.md](mac/README_MAC.md)
 

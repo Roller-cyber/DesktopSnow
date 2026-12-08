@@ -124,25 +124,15 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VER}" mac/Info.plist
           echo "Configured macOS version=${VER} updateSource=${REPO_SLUG}"
 
-      - name: Select Xcode 15.x if available for macOS 10.13 High Sierra back-deployment
-        run: |
-          if [ -d "/Applications/Xcode_15.4.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_15.4.app/Contents/Developer
-          elif [ -d "/Applications/Xcode_15.2.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_15.2.app/Contents/Developer
-          fi
-          xcodebuild -version
-          swiftc --version
-
-      - name: Build Universal DesktopSnow.app (macOS 10.13+ Intel + Apple Silicon)
+      - name: Build Universal DesktopSnow.app (macOS 10.15+ Intel + Apple Silicon)
         run: |
           chmod +x mac/build_mac.sh
           ./mac/build_mac.sh
 
-      - name: Verify Universal binary and bundled Swift runtime
+      - name: Verify Universal binary and bundle size
         run: |
           file mac/dist/DesktopSnow.app/Contents/MacOS/DesktopSnow
-          ls -la mac/dist/DesktopSnow.app/Contents/Frameworks/ || true
+          ls -lh mac/dist/DesktopSnow-macOS.zip
 
       - name: Upload DesktopSnow-macOS artifact
         uses: actions/upload-artifact@v4
@@ -177,7 +167,7 @@ jobs:
           WIN_SHA="$(awk '/DesktopSnow\.exe$/ {print $1}' SHA256SUMS.txt)"
           MAC_SHA="$(awk '/DesktopSnow-macOS\.zip$/ {print $1}' SHA256SUMS.txt)"
           export VER REPO_SLUG WIN_SHA MAC_SHA
-          python3 -c 'import json, os; ver, repo = os.environ["VER"], os.environ["REPO_SLUG"]; tag = "v" + ver; doc = {"version": ver, "windowsUrl": f"https://github.com/{repo}/releases/download/{tag}/DesktopSnow.exe", "windowsSha256": os.environ["WIN_SHA"], "macUrl": f"https://github.com/{repo}/releases/download/{tag}/DesktopSnow-macOS.zip", "macSha256": os.environ["MAC_SHA"], "notes": f"Release {tag} (Windows AnyCPU + macOS Universal 10.13+)"}; open("version.json", "w", encoding="utf-8", newline="\n").write(json.dumps(doc, ensure_ascii=False, indent=2) + "\n")'
+          python3 -c 'import json, os; ver, repo = os.environ["VER"], os.environ["REPO_SLUG"]; tag = "v" + ver; doc = {"version": ver, "windowsUrl": f"https://github.com/{repo}/releases/download/{tag}/DesktopSnow.exe", "windowsSha256": os.environ["WIN_SHA"], "macUrl": f"https://github.com/{repo}/releases/download/{tag}/DesktopSnow-macOS.zip", "macSha256": os.environ["MAC_SHA"], "notes": f"Release {tag} (Windows AnyCPU + macOS Universal 10.15+)"}; open("version.json", "w", encoding="utf-8", newline="\n").write(json.dumps(doc, ensure_ascii=False, indent=2) + "\n")'
 
       - name: Create or update GitHub Release
         env:

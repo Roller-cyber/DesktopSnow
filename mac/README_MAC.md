@@ -1,13 +1,12 @@
-# DesktopSnow для macOS (от High Sierra 10.13 до Sequoia 15, Intel + Apple Silicon)
+# DesktopSnow для macOS (от Catalina 10.15 до Sequoia 15+, Intel + Apple Silicon)
 
-Нативная версия DesktopSnow на **AppKit + CoreGraphics** (без SwiftUI), адаптированная в том числе для **MacBook Air 2010 года (macOS 10.13 High Sierra)**, а также всех современных Mac на Intel и Apple Silicon (M1–M4).
+Нативная версия DesktopSnow на **AppKit + CoreGraphics** (без SwiftUI) для всех Mac на **Intel (x86_64)** и **Apple Silicon (M1–M4)** под управлением **macOS 10.15 Catalina и новее**.
 
-## Что сделано для старых и новых Mac
-- Минимальная поддерживаемая система: **macOS 10.13 High Sierra**.
-- Убраны зависимости от SwiftUI, Combine, SF Symbols и Swift Concurrency (работает на чистом AppKit).
+## Особенности сборки для macOS
+- Минимальная поддерживаемая система: **macOS 10.15 Catalina** (используется системный Swift Runtime, поэтому приложение весит ~1 МБ вместо ~4 МБ).
 - При первом запуске на Mac с 2 ядрами или <= 4 ГБ ОЗУ автоматически включается щадящий профиль (**30 FPS**, **75% плотности**, **64 МБ** бюджета памяти).
 - Вкладка «FPS и память» также содержит кнопку **«Экономный режим для старых Mac (30 FPS / 64 МБ)»**.
-- В сборке из GitHub Actions собирается универсальный бинарник **Universal Binary (`arm64` + `x86_64`)** с упакованными библиотеками Swift Runtime в `Contents/Frameworks/` — один файл `DesktopSnow.app` подходит сразу на все MacBook и iMac от 2010 до современных M1–M4.
+- В сборке из GitHub Actions собирается лёгкий универсальный бинарник **Universal Binary (`arm64` + `x86_64`)** — один файл `DesktopSnow.app` работает на MacBook и iMac на Intel и Apple Silicon (M1–M4).
 
 ## Автоматические обновления по сети («как в играх»)
 - В верхнем меню macOS (иконка снежинки) есть пункт **«Проверить обновления...»**, а в настройках — вкладка **«Обновления»**.

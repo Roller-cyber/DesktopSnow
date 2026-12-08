@@ -16,7 +16,7 @@ final class OverlayWindow: NSWindow {
     private let widthPx: Int
     private let heightPx: Int
     private let pixels: UnsafeMutablePointer<UInt32>
-    private let colorSpace = CGColorSpaceCreateDeviceRGB()
+    private let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
     private let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
 
     private var dirtyRects: [DirtyRect]
@@ -217,7 +217,7 @@ final class OverlayWindow: NSWindow {
             height: heightPx,
             bitsPerComponent: 8,
             bytesPerRow: widthPx * 4,
-            space: colorSpace,
+            space: rgbColorSpace,
             bitmapInfo: bitmapInfo) else {
             return
         }
@@ -425,7 +425,7 @@ final class OverlayWindow: NSWindow {
                 height: heightPx,
                 bitsPerComponent: 8,
                 bytesPerRow: widthPx * 4,
-                space: colorSpace,
+                space: rgbColorSpace,
                 bitmapInfo: bitmapInfo),
                   let image = ctx.makeImage() else {
                 return

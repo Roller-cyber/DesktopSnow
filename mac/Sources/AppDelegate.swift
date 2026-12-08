@@ -218,18 +218,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettings() {
-        openSettings(tabIndex: nil, triggerUpdateCheck: false, knownUpdate: pendingStartupUpdate)
+        presentSettings(tabIndex: nil, triggerUpdateCheck: false, knownUpdate: pendingStartupUpdate)
     }
 
     @objc private func checkUpdatesMenuAction() {
         if let pending = pendingStartupUpdate {
-            openSettings(tabIndex: 3, triggerUpdateCheck: false, knownUpdate: pending)
+            presentSettings(tabIndex: 3, triggerUpdateCheck: false, knownUpdate: pending)
         } else {
-            openSettings(tabIndex: 3, triggerUpdateCheck: true, knownUpdate: nil)
+            presentSettings(tabIndex: 3, triggerUpdateCheck: true, knownUpdate: nil)
         }
     }
 
-    private func openSettings(tabIndex: Int?, triggerUpdateCheck: Bool, knownUpdate: UpdateInfo?) {
+    private func presentSettings(tabIndex: Int?, triggerUpdateCheck: Bool, knownUpdate: UpdateInfo?) {
         if settingsController == nil {
             settingsController = SettingsWindowController(
                 onSpawnSnowman: { [weak self] in self?.spawnSnowmanMenuAction() },
@@ -290,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Позже")
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
-            openSettings(tabIndex: 3, triggerUpdateCheck: false, knownUpdate: info)
+            presentSettings(tabIndex: 3, triggerUpdateCheck: false, knownUpdate: info)
         }
     }
 

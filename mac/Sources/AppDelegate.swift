@@ -531,11 +531,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-#if compiler(>=5.5)
-private final class PacingStore: @unchecked Sendable {
-#else
 private final class PacingStore {
-#endif
     static let shared = PacingStore()
     private let lock = NSLock()
     private let frameDoneSem = DispatchSemaphore(value: 0)
@@ -598,3 +594,7 @@ private final class PacingStore {
         _ = frameDoneSem.wait(timeout: .now() + .milliseconds(ms))
     }
 }
+
+#if compiler(>=5.5)
+extension PacingStore: @unchecked Sendable {}
+#endif

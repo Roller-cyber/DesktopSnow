@@ -29,7 +29,7 @@ namespace DesktopSnow
 
     internal static class Updater
     {
-        public const string CurrentVersion = "1.3.1";
+        public const string CurrentVersion = "1.3.2";
         // Can be replaced automatically during CI builds via GitHub Actions
         public const string DefaultUpdateSource = "Roller-cyber/DesktopSnow";
 

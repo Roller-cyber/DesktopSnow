@@ -895,11 +895,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         y += 28
 
         chkAutoCheckUpdates = addCheckbox(p, "Автоматически проверять обновления при запуске", y: &y, action: #selector(checkboxChanged))
-        chkAutoInstallUpdates = addCheckbox(p, "Скачивать и устанавливать обновления автоматически (как в играх)", y: &y, action: #selector(checkboxChanged))
+        chkAutoInstallUpdates = addCheckbox(p, "Скачивать и устанавливать обновления автоматически", y: &y, action: #selector(checkboxChanged))
 
         y += 6
         p.addSubview(makeLabel(
-            "Источник обновлений (GitHub user/repo или HTTPS URL на version.json):",
+            "Источник обновлений (репозиторий GitHub или HTTPS URL на version.json):",
             frame: CGRect(x: 20, y: y, width: 490, height: 18),
             size: 12,
             color: textSub
@@ -919,7 +919,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         p.addSubview(statusBox)
 
         lblUpdateStatus = makeLabel(
-            "Нажми «Проверить сейчас», чтобы проверить наличие новой версии.",
+            "Нажмите «Проверить сейчас», чтобы проверить наличие новой версии.",
             frame: CGRect(x: 12, y: 12, width: 466, height: 88),
             size: 12,
             color: textMain
@@ -953,7 +953,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         y += 46
 
         p.addSubview(makeLabel(
-            "Если программа собрана через GitHub Actions из твоего репозитория, адрес репозитория прописывается автоматически. При выходе нового релиза все друзья получат обновление по сети без ручного скачивания .app.",
+            "Обновления загружаются по HTTPS с GitHub с проверкой SHA-256. Для автоматической установки приложение должно находиться в папке «Программы» (/Applications), а не в «Загрузках».",
             frame: CGRect(x: 20, y: y, width: 490, height: 60),
             size: 11.5,
             color: textSub
@@ -1414,7 +1414,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                 self.showFoundUpdate(info)
             } else {
                 let ver = res.info?.version ?? Updater.currentVersion
-                self.lblUpdateStatus.stringValue = "У тебя уже самая последняя версия (v\(Updater.currentVersion), на сервере: \(ver))."
+                self.lblUpdateStatus.stringValue = "Установлена актуальная версия (v\(Updater.currentVersion), последняя на сервере: \(ver))."
             }
         }
     }
@@ -1453,7 +1453,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                         self.isUpdateBusy = false
                         self.btnCheckUpdates.isEnabled = true
                         self.btnDownloadUpdate.isEnabled = true
-                        self.lblUpdateStatus.stringValue = "Не удалось запустить установщик обновления. Проверь права на запись в папку с приложением."
+                        self.lblUpdateStatus.stringValue = "Не удалось запустить установщик обновления. Проверьте права на запись в папку с приложением."
                     }
                 }
             }

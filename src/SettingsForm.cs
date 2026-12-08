@@ -818,12 +818,12 @@ namespace DesktopSnow
             y += 30;
 
             _chkAutoCheckUpdates = AddCheck(p, "Автоматически проверять обновления при запуске", ref y, () => ReadUpdatesPageAndApply(true));
-            _chkAutoInstallUpdates = AddCheck(p, "Скачивать и устанавливать обновления автоматически (как в играх)", ref y, () => ReadUpdatesPageAndApply(true));
+            _chkAutoInstallUpdates = AddCheck(p, "Скачивать и устанавливать обновления автоматически", ref y, () => ReadUpdatesPageAndApply(true));
 
             y += 6;
             var lblSrc = new Label
             {
-                Text = "Источник обновлений (GitHub user/repo или HTTPS URL на version.json):",
+                Text = "Источник обновлений (репозиторий GitHub или HTTPS URL на version.json):",
                 Location = new Point(18, y),
                 AutoSize = true
             };
@@ -856,7 +856,7 @@ namespace DesktopSnow
                 Location = new Point(12, 10),
                 Size = new Size(448, 86),
                 ForeColor = Color.FromArgb(185, 220, 252),
-                Text = "Нажми «Проверить сейчас», чтобы проверить наличие новой версии."
+                Text = "Нажмите «Проверить сейчас», чтобы проверить наличие новой версии."
             };
             _pbUpdate = new ProgressBar
             {
@@ -889,7 +889,7 @@ namespace DesktopSnow
                 Size = new Size(472, 54),
                 ForeColor = Color.FromArgb(145, 165, 192),
                 Font = new Font("Segoe UI", 8.5f),
-                Text = "Если программа собрана через GitHub Actions из твоего репозитория, адрес репозитория прописывается автоматически. При выходе нового релиза все друзья получат обновление по сети без ручного скачивания .exe."
+                Text = "Обновления загружаются по HTTPS с GitHub с проверкой SHA-256. Если включена автоустановка, новая версия скачается и применится автоматически с сохранением настроек."
             };
             p.Controls.Add(lblTip);
         }

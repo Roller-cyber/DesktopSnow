@@ -43,14 +43,16 @@ RPATH_FLAGS=(-Xlinker -rpath -Xlinker @executable_path/../Frameworks -Xlinker -r
 echo "Компиляция DesktopSnow (macOS 10.13+ Intel + Apple Silicon)..."
 BUILT_ARCHS=()
 
-if swiftc -O -swift-version 5 -target arm64-apple-macosx11.0 "${FRAMEWORKS[@]}" "${RPATH_FLAGS[@]}" "${SWIFT_FILES[@]}" -o "$BUILD_TMP/DesktopSnow_arm64" 2>/dev/null; then
+if swiftc -O -swift-version 5 -target arm64-apple-macosx11.0 "${FRAMEWORKS[@]}" "${RPATH_FLAGS[@]}" "${SWIFT_FILES[@]}" -o "$BUILD_TMP/DesktopSnow_arm64"; then
     BUILT_ARCHS+=("$BUILD_TMP/DesktopSnow_arm64")
 fi
 
 # Try macOS 10.13 target for x86_64 (MacBook Air 2010 High Sierra), fallback to 10.14/10.15 if SDK mandates
-if swiftc -O -swift-version 5 -target x86_64-apple-macosx10.13 "${FRAMEWORKS[@]}" "${RPATH_FLAGS[@]}" "${SWIFT_FILES[@]}" -o "$BUILD_TMP/DesktopSnow_x86_64" 2>/dev/null; then
+if swiftc -O -swift-version 5 -target x86_64-apple-macosx10.13 "${FRAMEWORKS[@]}" "${RPATH_FLAGS[@]}" "${SWIFT_FILES[@]}" -o "$BUILD_TMP/DesktopSnow_x86_64"; then
     BUILT_ARCHS+=("$BUILD_TMP/DesktopSnow_x86_64")
-elif swiftc -O -swift-version 5 -target x86_64-apple-macosx10.14 "${FRAMEWORKS[@]}" "${RPATH_FLAGS[@]}" "${SWIFT_FILES[@]}" -o "$BUILD_TMP/DesktopSnow_x86_64" 2>/dev/null; then
+elif swiftc -O -swift-version 5 -target x86_64-apple-macosx10.14 "${FRAMEWORKS[@]}" "${RPATH_FLAGS[@]}" "${SWIFT_FILES[@]}" -o "$BUILD_TMP/DesktopSnow_x86_64"; then
+    BUILT_ARCHS+=("$BUILD_TMP/DesktopSnow_x86_64")
+elif swiftc -O -swift-version 5 -target x86_64-apple-macosx10.15 "${FRAMEWORKS[@]}" "${RPATH_FLAGS[@]}" "${SWIFT_FILES[@]}" -o "$BUILD_TMP/DesktopSnow_x86_64"; then
     BUILT_ARCHS+=("$BUILD_TMP/DesktopSnow_x86_64")
 fi
 

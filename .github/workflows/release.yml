@@ -182,13 +182,15 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           VER: ${{ needs.build-windows.outputs.version }}
         run: |
           TAG="v${VER}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release_assets/* --clobber
+          if gh release view "$TAG" -R "${GH_REPO}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release_assets/* --clobber -R "${GH_REPO}"
           else
             gh release create "$TAG" release_assets/* \
+              -R "${GH_REPO}" \
               --target "${{ github.sha }}" \
               --title "DesktopSnow $TAG" \
               --generate-notes

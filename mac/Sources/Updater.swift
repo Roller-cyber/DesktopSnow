@@ -16,7 +16,7 @@ struct UpdateCheckResult {
 }
 
 final class Updater {
-    static let currentVersion = "1.3.0"
+    static let currentVersion = "1.3.1"
     // Can be replaced automatically during CI builds via GitHub Actions
     static let defaultUpdateSource = "Roller-cyber/DesktopSnow"
 

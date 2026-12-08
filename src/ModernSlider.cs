@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -265,6 +266,332 @@ namespace DesktopSnow
                 e.Handled = true;
             }
             base.OnKeyDown(e);
+        }
+    }
+
+    internal sealed class ModernDropdown : Control
+    {
+        public sealed class ItemList : List<string>
+        {
+            public void AddRange(object[] items)
+            {
+                if (items == null) return;
+                for (int i = 0; i < items.Length; i++)
+                {
+                    if (items[i] != null)
+                        Add(items[i].ToString());
+                }
+            }
+        }
+
+        private sealed class PopupMenuForm : Form
+        {
+            private readonly ModernDropdown _owner;
+            private readonly int _itemHeight = 27;
+            private int _hoverIndex = -1;
+
+            public PopupMenuForm(ModernDropdown owner)
+            {
+                _owner = owner;
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                StartPosition = FormStartPosition.Manual;
+                TopMost = true;
+                DoubleBuffered = true;
+                KeyPreview = true;
+                BackColor = Color.FromArgb(24, 31, 44);
+                Font = owner.Font;
+
+                int count = Math.Max(1, owner.Items.Count);
+                Width = Math.Max(120, owner.Width);
+                Height = count * _itemHeight + 4;
+                _hoverIndex = owner.SelectedIndex;
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                e.Graphics.Clear(BackColor);
+                using (var border = new Pen(Color.FromArgb(74, 100, 140), 1f))
+                    e.Graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+
+                for (int i = 0; i < _owner.Items.Count; i++)
+                {
+                    int y = 2 + i * _itemHeight;
+                    var rect = new Rectangle(2, y, Width - 4, _itemHeight);
+                    bool selected = (i == _owner.SelectedIndex);
+                    bool hovered = (i == _hoverIndex);
+
+                    if (hovered)
+                    {
+                        using (var hb = new SolidBrush(Color.FromArgb(46, 66, 98)))
+                            e.Graphics.FillRectangle(hb, rect);
+                    }
+                    else if (selected)
+                    {
+                        using (var sb = new SolidBrush(Color.FromArgb(34, 48, 70)))
+                            e.Graphics.FillRectangle(sb, rect);
+                    }
+
+                    if (selected)
+                    {
+                        using (var bar = new SolidBrush(Color.FromArgb(72, 152, 242)))
+                            e.Graphics.FillRectangle(bar, 3, y + 5, 3, _itemHeight - 10);
+                    }
+
+                    var textRect = new Rectangle(12, y, Width - 20, _itemHeight);
+                    Color fg = (hovered || selected) ? Color.White : Color.FromArgb(220, 230, 244);
+                    TextRenderer.DrawText(e.Graphics, _owner.Items[i], Font, textRect, fg,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                }
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                int idx = (e.Y - 2) / _itemHeight;
+                if (idx < 0 || idx >= _owner.Items.Count) idx = -1;
+                if (idx != _hoverIndex)
+                {
+                    _hoverIndex = idx;
+                    Invalidate();
+                }
+                base.OnMouseMove(e);
+            }
+
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                int idx = (e.Y - 2) / _itemHeight;
+                if (idx >= 0 && idx < _owner.Items.Count)
+                {
+                    _owner.SelectFromPopup(idx);
+                }
+                base.OnMouseDown(e);
+            }
+
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape)
+                {
+                    _owner.ClosePopup();
+                    e.Handled = true;
+                }
+                else if (e.KeyCode == Keys.Up && _owner.Items.Count > 0)
+                {
+                    _hoverIndex = Math.Max(0, (_hoverIndex < 0 ? _owner.SelectedIndex : _hoverIndex) - 1);
+                    Invalidate();
+                    e.Handled = true;
+                }
+                else if (e.KeyCode == Keys.Down && _owner.Items.Count > 0)
+                {
+                    _hoverIndex = Math.Min(_owner.Items.Count - 1, (_hoverIndex < 0 ? _owner.SelectedIndex : _hoverIndex) + 1);
+                    Invalidate();
+                    e.Handled = true;
+                }
+                else if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && _hoverIndex >= 0 && _hoverIndex < _owner.Items.Count)
+                {
+                    _owner.SelectFromPopup(_hoverIndex);
+                    e.Handled = true;
+                }
+                base.OnKeyDown(e);
+            }
+
+            protected override void OnDeactivate(EventArgs e)
+            {
+                _owner.NotifyPopupClosed();
+                base.OnDeactivate(e);
+                BeginInvoke((Action)(() =>
+                {
+                    if (!IsDisposed) Dispose();
+                }));
+            }
+        }
+
+        private readonly ItemList _items = new ItemList();
+        private int _selectedIndex = -1;
+        private bool _hovering;
+        private PopupMenuForm _popup;
+        private int _lastClosedTicks;
+
+        public event EventHandler SelectedIndexChanged;
+
+        public ItemList Items { get { return _items; } }
+
+        public int SelectedIndex
+        {
+            get { return _selectedIndex; }
+            set
+            {
+                int next = value;
+                if (_items.Count == 0) next = -1;
+                else if (next < -1) next = -1;
+                else if (next >= _items.Count) next = _items.Count - 1;
+
+                if (_selectedIndex != next)
+                {
+                    _selectedIndex = next;
+                    Invalidate();
+                    if (SelectedIndexChanged != null)
+                        SelectedIndexChanged(this, EventArgs.Empty);
+                }
+            }
+        }
+
+        public bool IsDroppedDown
+        {
+            get { return _popup != null && !_popup.IsDisposed && _popup.Visible; }
+        }
+
+        public ModernDropdown()
+        {
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.UserPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.Selectable |
+                ControlStyles.ResizeRedraw,
+                true);
+            BackColor = Color.FromArgb(36, 44, 58);
+            ForeColor = Color.FromArgb(236, 242, 250);
+            Cursor = Cursors.Hand;
+            Size = new Size(200, 26);
+        }
+
+        public void OpenPopup()
+        {
+            if (_items.Count == 0 || !Enabled) return;
+            if (_popup != null && !_popup.IsDisposed)
+            {
+                ClosePopup();
+                return;
+            }
+            if (unchecked((uint)(Environment.TickCount - _lastClosedTicks)) < 180u)
+                return;
+
+            var pop = new PopupMenuForm(this);
+            Point scrPt = PointToScreen(new Point(0, Height + 2));
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            if (scrPt.Y + pop.Height > wa.Bottom)
+                scrPt.Y = PointToScreen(new Point(0, -pop.Height - 2)).Y;
+            if (scrPt.X + pop.Width > wa.Right)
+                scrPt.X = wa.Right - pop.Width;
+            if (scrPt.X < wa.Left) scrPt.X = wa.Left;
+            if (scrPt.Y < wa.Top) scrPt.Y = wa.Top;
+
+            pop.Location = scrPt;
+            _popup = pop;
+            Invalidate();
+            pop.Show(FindForm());
+            pop.Focus();
+        }
+
+        public void ClosePopup()
+        {
+            if (_popup != null && !_popup.IsDisposed)
+            {
+                _popup.Dispose();
+                _popup = null;
+                _lastClosedTicks = Environment.TickCount;
+                Invalidate();
+            }
+        }
+
+        internal void SelectFromPopup(int idx)
+        {
+            ClosePopup();
+            SelectedIndex = idx;
+        }
+
+        internal void NotifyPopupClosed()
+        {
+            _popup = null;
+            _lastClosedTicks = Environment.TickCount;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Color bg = !Enabled
+                ? Color.FromArgb(28, 34, 45)
+                : (_hovering || IsDroppedDown ? Color.FromArgb(44, 54, 72) : BackColor);
+            using (var fill = new SolidBrush(bg))
+                e.Graphics.FillRectangle(fill, 0, 0, Width, Height);
+
+            Color bc = IsDroppedDown
+                ? Color.FromArgb(88, 158, 240)
+                : (_hovering ? Color.FromArgb(86, 110, 146) : Color.FromArgb(66, 82, 108));
+            using (var pen = new Pen(bc, 1f))
+                e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+
+            string txt = (_selectedIndex >= 0 && _selectedIndex < _items.Count) ? _items[_selectedIndex] : "";
+            var textRect = new Rectangle(8, 0, Math.Max(10, Width - 28), Height);
+            TextRenderer.DrawText(e.Graphics, txt, Font, textRect, Enabled ? ForeColor : Color.FromArgb(130, 145, 165),
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+            // Crisp chevron arrow on right
+            int ax = Width - 15;
+            int ay = Height / 2 - 2;
+            using (var arrowPen = new Pen(Color.FromArgb(180, 202, 232), 1.6f))
+            {
+                arrowPen.StartCap = LineCap.Round;
+                arrowPen.EndCap = LineCap.Round;
+                e.Graphics.DrawLine(arrowPen, ax - 4, ay, ax, ay + 4);
+                e.Graphics.DrawLine(arrowPen, ax, ay + 4, ax + 4, ay);
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                Focus();
+                OpenPopup();
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hovering = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hovering = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            return keyData == Keys.Up || keyData == Keys.Down || keyData == Keys.Space || keyData == Keys.Enter || base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)
+            {
+                OpenPopup();
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Up && _items.Count > 0)
+            {
+                SelectedIndex = Math.Max(0, SelectedIndex - 1);
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Down && _items.Count > 0)
+            {
+                SelectedIndex = Math.Min(_items.Count - 1, SelectedIndex + 1);
+                e.Handled = true;
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) ClosePopup();
+            base.Dispose(disposing);
         }
     }
 }

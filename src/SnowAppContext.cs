@@ -58,6 +58,9 @@ namespace DesktopSnow
         private float _windowPollAccum;
         private float _topMostAccum;
         private bool _highPrecisionTimerActive;
+        private bool _cadenceInitialized;
+        private bool _cadenceUseHighLoop;
+        private int _cadenceFps;
         private bool _disposed;
 
         // Drag smoothness tracking
@@ -276,8 +279,18 @@ namespace DesktopSnow
 
         private void ApplyTimerCadence()
         {
-            bool useHighLoop = _settings.UncappedFps || _settings.TargetFps > 60;
+            bool useHighLoop = _settings.UncappedFps || _settings.TargetFps >= 45;
             bool needHighRes = useHighLoop || _settings.TargetFps > 32;
+
+            if (_cadenceInitialized &&
+                useHighLoop == _cadenceUseHighLoop &&
+                (_settings.UncappedFps || _cadenceFps == _settings.TargetFps))
+            {
+                return;
+            }
+            _cadenceInitialized = true;
+            _cadenceUseHighLoop = useHighLoop;
+            _cadenceFps = _settings.TargetFps;
 
             if (needHighRes && !_highPrecisionTimerActive)
             {
@@ -685,6 +698,10 @@ namespace DesktopSnow
                 _settings,
                 updated =>
                 {
+                    bool prevWin = _settings.SettleOnWindows;
+                    bool prevTb = _settings.SettleOnTaskbar;
+                    bool prevFs = _settings.PauseOnFullscreen;
+
                     updated.Enabled = _settings.Enabled;
                     _settings = updated;
                     _suppressTrayEvents = true;
@@ -699,13 +716,18 @@ namespace DesktopSnow
                         RenderBlankAll();
                         return;
                     }
-                    WindowScanSnapshot snap = _tracker.Scan(
-                        _sim.Monitors,
-                        _workingAreas,
-                        _settings.SettleOnWindows,
-                        _settings.SettleOnTaskbar,
-                        _settings.PauseOnFullscreen);
-                    _sim.ApplyWindowSnapshot(snap);
+                    if (prevWin != _settings.SettleOnWindows ||
+                        prevTb != _settings.SettleOnTaskbar ||
+                        prevFs != _settings.PauseOnFullscreen)
+                    {
+                        WindowScanSnapshot snap = _tracker.Scan(
+                            _sim.Monitors,
+                            _workingAreas,
+                            _settings.SettleOnWindows,
+                            _settings.SettleOnTaskbar,
+                            _settings.PauseOnFullscreen);
+                        _sim.ApplyWindowSnapshot(snap);
+                    }
                 },
                 SpawnSnowmanAction,
                 GetTelemetry,

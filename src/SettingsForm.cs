@@ -72,13 +72,13 @@ namespace DesktopSnow
         // Tab 3: Garland
         private SnowmanPreviewPanel _garlandPreviewBox;
         private CheckBox _chkGarlandEnabled;
-        private ComboBox _cbGarlandEffectMode;
-        private ComboBox _cbGarlandColorMode;
+        private ModernDropdown _cbGarlandEffectMode;
+        private ModernDropdown _cbGarlandColorMode;
         private Button _btnGarlandColor;
         private ModernSlider _tbGarlandBright;
         private Label _lblGarlandBrightVal;
         private CheckBox _chkGarlandAutoRes;
-        private ComboBox _cbGarlandResPreset;
+        private ModernDropdown _cbGarlandResPreset;
         private NumericUpDown _numGarlandW;
         private NumericUpDown _numGarlandH;
         private Label _lblGarlandResInfo;
@@ -86,7 +86,7 @@ namespace DesktopSnow
         // Tab 4: Snowman Editor
         private SnowmanPreviewPanel _previewBox;
         private CheckBox _chkSnowman;
-        private ComboBox _cbHatMode;
+        private ModernDropdown _cbHatMode;
         private CheckBox _chkSnowmanRandomColors;
         private Button _btnHatColor;
         private Button _btnScarfColor;
@@ -469,13 +469,10 @@ namespace DesktopSnow
             y += 74;
 
             p.Controls.Add(new Label { Text = "Режим свечения:", Location = new Point(18, y + 4), AutoSize = true });
-            _cbGarlandEffectMode = new ComboBox
+            _cbGarlandEffectMode = new ModernDropdown
             {
                 Location = new Point(222, y),
-                Size = new Size(320, 26),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(36, 44, 58),
-                ForeColor = ForeColor
+                Size = new Size(320, 26)
             };
             _cbGarlandEffectMode.Items.AddRange(new object[]
             {
@@ -490,13 +487,10 @@ namespace DesktopSnow
             y += 32;
 
             p.Controls.Add(new Label { Text = "Цвет лампочек:", Location = new Point(18, y + 4), AutoSize = true });
-            _cbGarlandColorMode = new ComboBox
+            _cbGarlandColorMode = new ModernDropdown
             {
                 Location = new Point(222, y),
-                Size = new Size(320, 26),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(36, 44, 58),
-                ForeColor = ForeColor
+                Size = new Size(320, 26)
             };
             _cbGarlandColorMode.Items.AddRange(new object[]
             {
@@ -598,13 +592,10 @@ namespace DesktopSnow
             });
 
             p.Controls.Add(new Label { Text = "Пресет разрешения:", Location = new Point(18, y + 4), AutoSize = true });
-            _cbGarlandResPreset = new ComboBox
+            _cbGarlandResPreset = new ModernDropdown
             {
                 Location = new Point(222, y),
-                Size = new Size(320, 26),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(36, 44, 58),
-                ForeColor = ForeColor
+                Size = new Size(320, 26)
             };
             _cbGarlandResPreset.Items.AddRange(new object[]
             {
@@ -716,13 +707,10 @@ namespace DesktopSnow
             y += 30;
 
             var lblHatMode = new Label { Text = "Головной убор:", Location = new Point(rx, y + 4), AutoSize = true };
-            _cbHatMode = new ComboBox
+            _cbHatMode = new ModernDropdown
             {
                 Location = new Point(rx + 122, y),
-                Width = 164,
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(36, 44, 58),
-                ForeColor = ForeColor
+                Size = new Size(164, 26)
             };
             _cbHatMode.Items.AddRange(new object[] { "Случайный выбор", "Цилиндр", "Вязаная шапка" });
             _cbHatMode.SelectedIndexChanged += (s, e) =>
@@ -1393,16 +1381,9 @@ namespace DesktopSnow
             if (_onApply != null)
                 _onApply(_working.Clone());
 
-            if (immediateSave)
-            {
-                _saveDebounceTimer.Stop();
-                _working.Save();
-            }
-            else
-            {
-                _saveDebounceTimer.Stop();
-                _saveDebounceTimer.Start();
-            }
+            _saveDebounceTimer.Stop();
+            _saveDebounceTimer.Interval = immediateSave ? 120 : 350;
+            _saveDebounceTimer.Start();
         }
 
         private void OnUiAnimTick(object sender, EventArgs e)

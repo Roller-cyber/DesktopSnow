@@ -262,9 +262,9 @@ final class GarlandRenderer {
         let maxSag = GarlandRenderer.clampD(14.0 * scale, 6.0, 34.0)
         let halfThick = max(0.95, 1.35 * scale)
 
-        let samples = w * 2
+        let samples = w
         for s in 0...samples {
-            var px = Double(s) * 0.5
+            var px = Double(s)
             if px >= Double(w) { px = Double(w) - 0.01 }
             let u = px.truncatingRemainder(dividingBy: archWidth) / archWidth
             let py = 2.0 * scale + maxSag * sin(u * .pi)

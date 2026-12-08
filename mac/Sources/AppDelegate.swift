@@ -326,12 +326,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PacingStore.shared.setParams(uncapped: settings.uncappedFps, fps: settings.targetFps)
         sim?.updateConfig(makeSimConfig())
         snowman?.applySettingsChanged()
-        let snap = tracker.scan(
-            settleOnWindows: settings.settleOnWindows,
-            settleOnBottom: settings.settleOnBottom,
-            pauseOnFullscreen: settings.pauseOnFullscreen
-        )
-        sim?.applyWindowSnapshot(snap)
+        // Trigger window rescan cleanly on next cycle rather than blocking UI thread
+        windowPollAccum = 10
         if !settings.enabled {
             snowman?.hideImmediate()
             if !settings.garlandEnabled {

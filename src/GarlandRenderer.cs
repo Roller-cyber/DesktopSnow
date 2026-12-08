@@ -247,10 +247,10 @@ namespace DesktopSnow
             float halfThick = Math.Max(0.95f, 1.35f * scale);
 
             // Paint dark festoon cord along smooth arch samples
-            int samples = w * 2;
+            int samples = w;
             for (int s = 0; s <= samples; s++)
             {
-                float px = s * 0.5f;
+                float px = s;
                 if (px >= w) px = w - 0.01f;
                 float u = (px % archWidth) / archWidth;
                 float py = 2.0f * scale + maxSag * (float)Math.Sin(u * Math.PI);

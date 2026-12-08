@@ -542,7 +542,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
         let presets = [30, 60, 120, 144, 240]
         for (idx, fps) in presets.enumerated() {
-            let chip = FlatButton(frame: CGRect(x: 294 + idx * 43, y: y + 1, width: 39, height: 24))
+            let chip = FlatButton(frame: CGRect(x: CGFloat(294 + idx * 43), y: y + 1, width: 39, height: 24))
             chip.title = "\(fps)"
             chip.tag = fps
             chip.labelFont = NSFont.systemFont(ofSize: 11.5)

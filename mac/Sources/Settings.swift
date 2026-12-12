@@ -294,7 +294,7 @@ final class SnowSettings {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
                 let plist: [String: Any] = [
                     "Label": "com.desktopsnow.app",
-                    "ProgramArguments": [execPath],
+                    "ProgramArguments": [execPath, "--background"],
                     "RunAtLoad": true
                 ]
                 let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)

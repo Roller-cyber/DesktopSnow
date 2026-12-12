@@ -16,7 +16,7 @@ struct UpdateCheckResult {
 }
 
 final class Updater {
-    static let currentVersion = "1.3.2"
+    static let currentVersion = "1.3.3"
     // Can be replaced automatically during CI builds via GitHub Actions
     static let defaultUpdateSource = "Roller-cyber/DesktopSnow"
 
@@ -410,7 +410,7 @@ final class Updater {
         fi
         if mv \(qSource) \(qTarget); then
             rm -rf \(qBackup) \(qStaging) 2>/dev/null || true
-            open -n \(qTarget)
+            open -n \(qTarget) --args --background
         else
             mv \(qBackup) \(qTarget) 2>/dev/null || true
             exit 1

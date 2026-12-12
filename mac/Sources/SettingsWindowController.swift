@@ -569,7 +569,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         btnQuit.action = #selector(quitTapped)
         footer.addSubview(btnQuit)
 
-        let hint = makeLabel("Применяется сразу", frame: CGRect(x: 176, y: 18, width: 145, height: 18), size: 11, color: srgbColor(135 / 255, 175 / 255, 215 / 255))
+        let hint = makeLabel("Применяется сразу.\nСнег идёт и без окна", frame: CGRect(x: 172, y: 9, width: 166, height: 36), size: 10.5, color: srgbColor(135 / 255, 175 / 255, 215 / 255))
         footer.addSubview(hint)
 
         let btnReset = FlatButton(frame: CGRect(x: 342, y: 12, width: 96, height: 30))

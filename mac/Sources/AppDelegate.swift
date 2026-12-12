@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let settings = SnowSettings.shared
     private let tracker = WindowTracker()
+    private let launchedInBackground = CommandLine.arguments.contains("--background")
 
     private var overlays: [OverlayWindow] = []
     private var sim: SnowSimulation?
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         NSApp.setActivationPolicy(.accessory)
+        NSApp.mainMenu = buildMainMenu()
         setupMenuBar()
         rebuildMonitors()
 
@@ -79,6 +81,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         startPacerLoop()
         scheduleSilentStartupUpdateCheck()
+
+        if SnowSettings.isAutoStartEnabled() {
+            SnowSettings.setAutoStart(true)
+        }
+        if !launchedInBackground {
+            DispatchQueue.main.async { [weak self] in
+                self?.openSettings()
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -146,6 +162,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(quitItem)
 
         statusItem.menu = menu
+    }
+
+    private func buildMainMenu() -> NSMenu {
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "DesktopSnow")
+        let aboutItem = NSMenuItem(title: "О программе DesktopSnow", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        aboutItem.target = NSApp
+        appMenu.addItem(aboutItem)
+        appMenu.addItem(NSMenuItem.separator())
+        let prefsItem = NSMenuItem(title: "Настройки…", action: #selector(openSettings), keyEquivalent: ",")
+        prefsItem.target = self
+        appMenu.addItem(prefsItem)
+        appMenu.addItem(NSMenuItem.separator())
+        let hideItem = NSMenuItem(title: "Скрыть DesktopSnow", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        hideItem.target = NSApp
+        appMenu.addItem(hideItem)
+        appMenu.addItem(NSMenuItem.separator())
+        let quitMenuItem = NSMenuItem(title: "Выйти из DesktopSnow", action: #selector(quitAction), keyEquivalent: "q")
+        quitMenuItem.target = self
+        appMenu.addItem(quitMenuItem)
+        appItem.submenu = appMenu
+        mainMenu.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Правка")
+        editMenu.addItem(NSMenuItem(title: "Отменить", action: Selector(("undo:")), keyEquivalent: "z"))
+        editMenu.addItem(NSMenuItem.separator())
+        editMenu.addItem(NSMenuItem(title: "Вырезать", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "Копировать", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Вставить", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "Выделить всё", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+
+        let winItem = NSMenuItem()
+        let winMenu = NSMenu(title: "Окно")
+        winMenu.addItem(NSMenuItem(title: "Свернуть", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        winMenu.addItem(NSMenuItem(title: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        winItem.submenu = winMenu
+        mainMenu.addItem(winItem)
+        NSApp.windowsMenu = winMenu
+
+        return mainMenu
     }
 
     private func createMenuBarSnowflakeIcon() -> NSImage {
@@ -257,8 +318,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 onRestartForUpdate: { [weak self] in self?.terminateForUpdate() }
             )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(settingsWindowWillClose(_:)),
+                name: NSWindow.willCloseNotification,
+                object: settingsController?.window
+            )
         }
+        NSApp.setActivationPolicy(.regular)
         settingsController?.showAndFocus(tabIndex: tabIndex, triggerUpdateCheck: triggerUpdateCheck, knownUpdate: knownUpdate)
+    }
+
+    @objc private func settingsWindowWillClose(_ notification: Notification) {
+        DispatchQueue.main.async {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     private func scheduleSilentStartupUpdateCheck() {
@@ -296,7 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Доступно обновление DesktopSnow \(info.version)"
-        alert.informativeText = "Установлена версия v\(Updater.currentVersion). Хочешь открыть окно обновления и установить новую версию по сети?"
+        alert.informativeText = "Установлена версия v\(Updater.currentVersion). Открыть окно обновления и установить новую версию?"
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Открыть обновление")
         alert.addButton(withTitle: "Позже")

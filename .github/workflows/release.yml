@@ -133,12 +133,22 @@ jobs:
         run: |
           file mac/dist/DesktopSnow.app/Contents/MacOS/DesktopSnow
           ls -lh mac/dist/DesktopSnow-macOS.zip
+          ls -lh mac/dist/DesktopSnow-macOS.dmg
+          hdiutil verify mac/dist/DesktopSnow-macOS.dmg
+          MNT=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" mac/dist/DesktopSnow-macOS.dmg
+          ls -la "$MNT"
+          test -d "$MNT/DesktopSnow.app"
+          test -L "$MNT/Applications"
+          hdiutil detach "$MNT"
 
       - name: Upload DesktopSnow-macOS artifact
         uses: actions/upload-artifact@v4
         with:
           name: DesktopSnow-macOS
-          path: mac/dist/DesktopSnow-macOS.zip
+          path: |
+            mac/dist/DesktopSnow-macOS.zip
+            mac/dist/DesktopSnow-macOS.dmg
 
   publish-release:
     needs: [build-windows, build-macos]
@@ -159,9 +169,10 @@ jobs:
           cp artifacts/DesktopSnow-Windows/DesktopSnow.exe release_assets/DesktopSnow.exe
           cp artifacts/DesktopSnow-Windows/DesktopSnow-Windows.zip release_assets/DesktopSnow-Windows.zip
           cp artifacts/DesktopSnow-macOS/DesktopSnow-macOS.zip release_assets/DesktopSnow-macOS.zip
+          cp artifacts/DesktopSnow-macOS/DesktopSnow-macOS.dmg release_assets/DesktopSnow-macOS.dmg
 
           cd release_assets
-          sha256sum DesktopSnow.exe DesktopSnow-Windows.zip DesktopSnow-macOS.zip > SHA256SUMS.txt
+          sha256sum DesktopSnow.exe DesktopSnow-Windows.zip DesktopSnow-macOS.zip DesktopSnow-macOS.dmg > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
           WIN_SHA="$(awk '/DesktopSnow\.exe$/ {print $1}' SHA256SUMS.txt)"

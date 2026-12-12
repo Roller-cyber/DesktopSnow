@@ -75,7 +75,22 @@ ZIP_PATH="$DIST_DIR/DesktopSnow-macOS.zip"
 rm -f "$ZIP_PATH"
 ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ZIP_PATH"
 
+DMG_PATH="$DIST_DIR/DesktopSnow-macOS.dmg"
+rm -f "$DMG_PATH"
+if command -v hdiutil >/dev/null 2>&1; then
+    DMG_STAGE="$BUILD_TMP/dmg_stage"
+    mkdir -p "$DMG_STAGE"
+    ditto "$APP_DIR" "$DMG_STAGE/DesktopSnow.app"
+    ln -s /Applications "$DMG_STAGE/Applications"
+    for attempt in 1 2 3; do
+        if hdiutil create -volname "DesktopSnow" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_PATH"; then break; fi
+        echo "hdiutil create failed (attempt $attempt), retrying..."
+        sleep 3
+    done
+fi
+
 rm -rf "$BUILD_TMP"
 echo "Готово!"
 echo "Приложение: $APP_DIR"
 echo "Архив для отправки: $ZIP_PATH"
+echo "DMG: $DMG_PATH"

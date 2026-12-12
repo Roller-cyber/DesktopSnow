@@ -59,6 +59,7 @@ namespace DesktopSnow
         public bool AutoCheckUpdates { get; set; }
         public bool AutoInstallUpdates { get; set; }
         public string UpdateSource { get; set; }
+        public bool AutoStartInitialized { get; set; }
 
         public SnowSettings()
         {
@@ -289,6 +290,9 @@ namespace DesktopSnow
                         case "UpdateSource":
                             if (!string.IsNullOrWhiteSpace(val)) settings.UpdateSource = val.Trim();
                             break;
+                        case "AutoStartInitialized":
+                            if (bool.TryParse(val, out bv)) settings.AutoStartInitialized = bv;
+                            break;
                     }
                 }
             }
@@ -349,6 +353,7 @@ namespace DesktopSnow
                 sb.AppendLine("AutoCheckUpdates=" + AutoCheckUpdates);
                 sb.AppendLine("AutoInstallUpdates=" + AutoInstallUpdates);
                 sb.AppendLine("UpdateSource=" + (UpdateSource ?? ""));
+                sb.AppendLine("AutoStartInitialized=" + AutoStartInitialized);
 
                 File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
             }
@@ -396,6 +401,20 @@ namespace DesktopSnow
             void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
         }
 
+        public static bool IsPersistentExecutablePath()
+        {
+            try
+            {
+                string exePath = Path.GetFullPath(Application.ExecutablePath);
+                string tempDir = Path.GetFullPath(Path.GetTempPath());
+                return !exePath.StartsWith(tempDir, StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static bool IsAutoStartEnabled()
         {
             try
@@ -418,6 +437,7 @@ namespace DesktopSnow
                     string exePath = Application.ExecutablePath;
                     var link = (IShellLinkW)new ShellLink();
                     link.SetPath(exePath);
+                    link.SetArguments("--background");
                     link.SetWorkingDirectory(Path.GetDirectoryName(exePath));
                     link.SetDescription("DesktopSnow");
                     link.SetIconLocation(exePath, 0);

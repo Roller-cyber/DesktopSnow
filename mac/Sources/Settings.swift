@@ -43,6 +43,7 @@ final class SnowSettings {
     var autoCheckUpdates: Bool = true
     var autoInstallUpdates: Bool = false
     var updateSource: String = Updater.defaultUpdateSource
+    var autoStartInitialized: Bool = false
 
     private var saveWorkItem: DispatchWorkItem?
     private let store = UserDefaults.standard
@@ -184,6 +185,7 @@ final class SnowSettings {
         garlandTargetHeight = iv("garlandTargetHeight", garlandTargetHeight)
         autoCheckUpdates = bl("autoCheckUpdates", autoCheckUpdates)
         autoInstallUpdates = bl("autoInstallUpdates", autoInstallUpdates)
+        autoStartInitialized = bl("autoStartInitialized", false)
         if let rawSource = store.string(forKey: prefix + "updateSource") {
             let trimmed = rawSource.trimmingCharacters(in: .whitespacesAndNewlines)
             updateSource = trimmed.isEmpty ? Updater.defaultUpdateSource : trimmed
@@ -229,6 +231,7 @@ final class SnowSettings {
         store.set(garlandTargetHeight, forKey: prefix + "garlandTargetHeight")
         store.set(autoCheckUpdates, forKey: prefix + "autoCheckUpdates")
         store.set(autoInstallUpdates, forKey: prefix + "autoInstallUpdates")
+        store.set(autoStartInitialized, forKey: prefix + "autoStartInitialized")
         store.set(updateSource.trimmingCharacters(in: .whitespacesAndNewlines), forKey: prefix + "updateSource")
     }
 
@@ -278,6 +281,15 @@ final class SnowSettings {
     private static var launchAgentURL: URL {
         let lib = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first!
         return lib.appendingPathComponent("LaunchAgents/com.desktopsnow.app.plist")
+    }
+
+    static func isPersistentBundlePath() -> Bool {
+        let path = Bundle.main.bundleURL.path
+        guard path.hasSuffix(".app") else { return false }
+        if path.contains("/AppTranslocation/") || path.hasPrefix("/Volumes/") { return false }
+        let tmp = NSTemporaryDirectory()
+        if !tmp.isEmpty && path.hasPrefix(tmp) { return false }
+        return true
     }
 
     static func isAutoStartEnabled() -> Bool {

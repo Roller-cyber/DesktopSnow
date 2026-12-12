@@ -82,7 +82,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startPacerLoop()
         scheduleSilentStartupUpdateCheck()
 
-        if SnowSettings.isAutoStartEnabled() {
+        if !settings.autoStartInitialized {
+            if SnowSettings.isPersistentBundlePath() {
+                if !SnowSettings.isAutoStartEnabled() {
+                    SnowSettings.setAutoStart(true)
+                }
+                settings.autoStartInitialized = true
+                settings.save()
+                autoStartMenuItem.state = SnowSettings.isAutoStartEnabled() ? .on : .off
+            }
+        } else if SnowSettings.isAutoStartEnabled() && SnowSettings.isPersistentBundlePath() {
             SnowSettings.setAutoStart(true)
         }
         if !launchedInBackground {
@@ -276,6 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let next = !SnowSettings.isAutoStartEnabled()
         if SnowSettings.setAutoStart(next) {
             autoStartMenuItem.state = SnowSettings.isAutoStartEnabled() ? .on : .off
+            settings.autoStartInitialized = true
+            settings.save()
         }
     }
 

@@ -79,12 +79,32 @@ namespace DesktopSnow
         private float _measuredFps;
         private double _measuredRamMb;
 
-        public SnowAppContext()
+        public SnowAppContext(bool startInBackground = false)
         {
             bool isFirstRun = !File.Exists(SnowSettings.ConfigFilePath);
             _settings = SnowSettings.Load();
-            if (isFirstRun)
+            if (!_settings.AutoStartInitialized)
+            {
+                if (SnowSettings.IsPersistentExecutablePath())
+                {
+                    if (!SnowSettings.IsAutoStartEnabled())
+                        SnowSettings.SetAutoStart(true);
+                    _settings.AutoStartInitialized = true;
+                    _settings.Save();
+                }
+                else if (isFirstRun)
+                {
+                    _settings.Save();
+                }
+            }
+            else if (SnowSettings.IsAutoStartEnabled() && SnowSettings.IsPersistentExecutablePath())
+            {
+                SnowSettings.SetAutoStart(true);
+            }
+            else if (isFirstRun)
+            {
                 _settings.Save();
+            }
             _tracker = new WindowTracker((uint)_selfProcess.Id);
 
             _appIcon = CreateSnowflakeTrayIcon();
@@ -144,8 +164,16 @@ namespace DesktopSnow
             };
             _miAutoStart.CheckedChanged += (s, e) =>
             {
+                if (_suppressTrayEvents) return;
                 if (!SnowSettings.SetAutoStart(_miAutoStart.Checked))
+                {
+                    _suppressTrayEvents = true;
                     _miAutoStart.Checked = SnowSettings.IsAutoStartEnabled();
+                    _suppressTrayEvents = false;
+                    return;
+                }
+                _settings.AutoStartInitialized = true;
+                _settings.Save();
             };
 
             var miExit = new ToolStripMenuItem("Выход");
@@ -192,17 +220,12 @@ namespace DesktopSnow
             StartOpenSettingsListener();
             ScheduleSilentStartupUpdateCheck();
 
-            if (isFirstRun)
+            if (!startInBackground)
             {
-                try
-                {
-                    _trayIcon.ShowBalloonTip(
-                        6000,
-                        "DesktopSnow запущен!",
-                        "Снег уже идёт. Настройки, снеговик и выход — по значку снежинки в трее (или запустите файл повторно).",
-                        ToolTipIcon.Info);
-                }
-                catch { }
+                if (_overlays.Count > 0 && !_overlays[0].IsDisposed && _overlays[0].IsHandleCreated)
+                    _overlays[0].BeginInvoke((Action)OpenSettings);
+                else
+                    OpenSettings();
             }
         }
 
@@ -735,6 +758,8 @@ namespace DesktopSnow
                 _appIcon,
                 () => ExitThread());
             _settingsForm.Show();
+            _settingsForm.BringToFront();
+            _settingsForm.Activate();
             if (tabIndex >= 0)
             {
                 if (triggerCheck || knownUpdate != null)

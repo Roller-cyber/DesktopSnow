@@ -29,7 +29,7 @@ namespace DesktopSnow
 
     internal static class Updater
     {
-        public const string CurrentVersion = "1.3.3";
+        public const string CurrentVersion = "1.3.4";
         // Can be replaced automatically during CI builds via GitHub Actions
         public const string DefaultUpdateSource = "Roller-cyber/DesktopSnow";
 
@@ -439,7 +439,7 @@ namespace DesktopSnow
                     Process.Start(new ProcessStartInfo
                     {
                         FileName = targetExePath,
-                        Arguments = string.Format(CultureInfo.InvariantCulture, "--cleanup-update \"{0}\"", selfExe),
+                        Arguments = string.Format(CultureInfo.InvariantCulture, "--background --cleanup-update \"{0}\"", selfExe),
                         UseShellExecute = false
                     });
                 }

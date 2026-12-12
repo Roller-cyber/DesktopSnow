@@ -19,9 +19,25 @@ namespace DesktopSnow
                     return Updater.RunApplyUpdateMode(oldPid, args[2]);
             }
 
-            if (args != null && args.Length >= 2 && args[0] == "--cleanup-update")
+            bool startInBackground = false;
+            if (args != null)
             {
-                Updater.TryCleanupTempUpdate(args[1]);
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (args[i] == "--background")
+                    {
+                        startInBackground = true;
+                    }
+                    else if (args[i] == "--cleanup-update")
+                    {
+                        startInBackground = true;
+                        if (i + 1 < args.Length)
+                        {
+                            Updater.TryCleanupTempUpdate(args[i + 1]);
+                            i++;
+                        }
+                    }
+                }
             }
 
             NativeMethods.EnablePerMonitorDpi();
@@ -51,7 +67,7 @@ namespace DesktopSnow
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new SnowAppContext());
+                Application.Run(new SnowAppContext(startInBackground));
             }
             return 0;
         }

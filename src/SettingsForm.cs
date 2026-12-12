@@ -212,11 +212,12 @@ namespace DesktopSnow
 
             var lblLiveHint = new Label
             {
-                Text = "Применяется сразу",
-                Location = new Point(176, 19),
-                AutoSize = true,
+                Text = "Применяется сразу.\nСнег идёт и без окна",
+                Location = new Point(170, 12),
+                Size = new Size(166, 32),
+                AutoSize = false,
                 ForeColor = Color.FromArgb(135, 175, 215),
-                Font = new Font("Segoe UI", 8.2f)
+                Font = new Font("Segoe UI", 8.0f)
             };
 
             var btnReset = CreateButton("Сбросить", 342, 11, 96);

@@ -104,6 +104,10 @@ namespace DesktopSnow
         private UpdateInfo _pendingUpdateInfo;
         private readonly Action _onRestartForUpdate;
 
+        private bool _dirtyRecovered;
+        private Button _btnToggleSnow;
+        private Label _lblSnowStatus;
+
         private NumericUpDown _numLifeSec;
 
         public SettingsForm(
@@ -113,9 +117,11 @@ namespace DesktopSnow
             Func<TelemetryInfo> getTelemetry,
             Action onExitApp = null,
             Icon appIcon = null,
-            Action onRestartForUpdate = null)
+            Action onRestartForUpdate = null,
+            bool dirtyRecovered = false)
         {
             _working = current.Clone();
+            _dirtyRecovered = dirtyRecovered;
             _onApply = onApply;
             _onSpawnSnowman = onSpawnSnowman;
             _getTelemetry = getTelemetry;
@@ -147,7 +153,7 @@ namespace DesktopSnow
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(560, 600);
+            ClientSize = new Size(560, 640);
             BackColor = Color.FromArgb(22, 28, 38);
             ForeColor = Color.FromArgb(236, 242, 250);
             Font = new Font("Segoe UI", 9.5f);
@@ -171,7 +177,42 @@ namespace DesktopSnow
             tabBar.Controls.Add(_btnTabUpdates);
             Controls.Add(tabBar);
 
-            var pageBounds = new Rectangle(0, 48, ClientSize.Width, 496);
+            // Global Snow Start/Pause strip (always visible across all tabs)
+            var snowBar = new Panel
+            {
+                Location = new Point(0, 46),
+                Size = new Size(ClientSize.Width, 40),
+                BackColor = Color.FromArgb(19, 25, 36)
+            };
+            _btnToggleSnow = CreateButton("", 14, 5, 168);
+            _btnToggleSnow.Size = new Size(168, 30);
+            _btnToggleSnow.Font = new Font("Segoe UI", 9.0f, FontStyle.Bold);
+            _btnToggleSnow.Click += (s, e) =>
+            {
+                _dirtyRecovered = false;
+                _working.Enabled = !_working.Enabled;
+                UpdateSnowToggleBanner();
+                ApplyLive(immediateSave: true);
+            };
+            _lblSnowStatus = new Label
+            {
+                Location = new Point(192, 5),
+                Size = new Size(354, 30),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font("Segoe UI", 8.6f)
+            };
+            var sep = new Panel
+            {
+                Location = new Point(0, 39),
+                Size = new Size(ClientSize.Width, 1),
+                BackColor = Color.FromArgb(38, 48, 66)
+            };
+            snowBar.Controls.Add(_btnToggleSnow);
+            snowBar.Controls.Add(_lblSnowStatus);
+            snowBar.Controls.Add(sep);
+            Controls.Add(snowBar);
+
+            var pageBounds = new Rectangle(0, 88, ClientSize.Width, 496);
             _pageSnow = new Panel { Bounds = pageBounds, BackColor = BackColor };
             _pagePerf = new Panel { Bounds = pageBounds, BackColor = BackColor };
             _pageGarland = new Panel { Bounds = pageBounds, BackColor = BackColor };
@@ -193,7 +234,7 @@ namespace DesktopSnow
             // Bottom footer bar (always visible)
             var footer = new Panel
             {
-                Location = new Point(0, 546),
+                Location = new Point(0, 586),
                 Size = new Size(ClientSize.Width, 54),
                 BackColor = Color.FromArgb(18, 23, 33)
             };
@@ -275,6 +316,43 @@ namespace DesktopSnow
             StyleTab(_btnTabGarland, idx == 2);
             StyleTab(_btnTabSnowman, idx == 3);
             StyleTab(_btnTabUpdates, idx == 4);
+        }
+
+        public void SetSnowEnabledExternal(bool enabled)
+        {
+            if (_working.Enabled == enabled) return;
+            _dirtyRecovered = false;
+            _working.Enabled = enabled;
+            UpdateSnowToggleBanner();
+        }
+
+        private void UpdateSnowToggleBanner()
+        {
+            if (_btnToggleSnow == null || _lblSnowStatus == null) return;
+            if (_working.Enabled)
+            {
+                _btnToggleSnow.Text = "Остановить снег";
+                _btnToggleSnow.BackColor = Color.FromArgb(46, 86, 134);
+                _btnToggleSnow.FlatAppearance.BorderColor = Color.FromArgb(74, 132, 198);
+                _lblSnowStatus.Text = "Снег идёт поверх окон (пауза не мешает настройкам)";
+                _lblSnowStatus.ForeColor = Color.FromArgb(145, 210, 250);
+            }
+            else if (_dirtyRecovered)
+            {
+                _btnToggleSnow.Text = "Включить снег";
+                _btnToggleSnow.BackColor = Color.FromArgb(38, 128, 78);
+                _btnToggleSnow.FlatAppearance.BorderColor = Color.FromArgb(60, 168, 108);
+                _lblSnowStatus.Text = "Прошлый сеанс прервался — снег поставлен на паузу";
+                _lblSnowStatus.ForeColor = Color.FromArgb(245, 195, 110);
+            }
+            else
+            {
+                _btnToggleSnow.Text = "Включить снег";
+                _btnToggleSnow.BackColor = Color.FromArgb(38, 128, 78);
+                _btnToggleSnow.FlatAppearance.BorderColor = Color.FromArgb(60, 168, 108);
+                _lblSnowStatus.Text = "Снег выключен — настройте параметры и включите";
+                _lblSnowStatus.ForeColor = Color.FromArgb(170, 192, 218);
+            }
         }
 
         public void TriggerUpdateCheckFromMenu(UpdateInfo knownUpdate = null)
@@ -1200,6 +1278,7 @@ namespace DesktopSnow
                 _chkAutoInstallUpdates.Checked = s.AutoInstallUpdates;
                 _txtUpdateSource.Text = s.UpdateSource ?? "";
 
+                UpdateSnowToggleBanner();
                 UpdateColorSwatches();
                 RefreshLabels();
             }

@@ -19,7 +19,9 @@ namespace DesktopSnow
     internal sealed class SnowSettings
     {
         private const string AppName = "DesktopSnow";
+        public const int CurrentConfigFormatVersion = 2;
 
+        public int ConfigFormatVersion { get; set; }
         public bool Enabled { get; set; }
         public int FlakeDensityPercent { get; set; }
         public float FlakeSizeMultiplier { get; set; }
@@ -68,7 +70,8 @@ namespace DesktopSnow
 
         public void ResetDefaults()
         {
-            Enabled = true;
+            ConfigFormatVersion = CurrentConfigFormatVersion;
+            Enabled = false;
             FlakeDensityPercent = 110;
             FlakeSizeMultiplier = 1.0f;
             TargetFps = 60;
@@ -166,6 +169,8 @@ namespace DesktopSnow
                 if (!File.Exists(path))
                     return settings;
 
+                // Existing config without ConfigFormatVersion is from <= v1.3.4
+                settings.ConfigFormatVersion = 1;
                 string[] lines = File.ReadAllLines(path, Encoding.UTF8);
                 foreach (string rawLine in lines)
                 {
@@ -182,6 +187,9 @@ namespace DesktopSnow
                     bool bv;
                     switch (key)
                     {
+                        case "ConfigFormatVersion":
+                            if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out iv)) settings.ConfigFormatVersion = iv;
+                            break;
                         case "Enabled":
                             if (bool.TryParse(val, out bv)) settings.Enabled = bv;
                             break;
@@ -302,6 +310,13 @@ namespace DesktopSnow
             }
 
             settings.Clamp();
+            if (settings.ConfigFormatVersion < CurrentConfigFormatVersion)
+            {
+                // One-time safe migration from <= v1.3.4: start with snow paused so settings open cleanly first
+                settings.Enabled = false;
+                settings.ConfigFormatVersion = CurrentConfigFormatVersion;
+                settings.Save();
+            }
             return settings;
         }
 
@@ -317,6 +332,7 @@ namespace DesktopSnow
 
                 var sb = new StringBuilder();
                 sb.AppendLine("# DesktopSnow Configuration");
+                sb.AppendLine("ConfigFormatVersion=" + ConfigFormatVersion.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("Enabled=" + Enabled);
                 sb.AppendLine("FlakeDensityPercent=" + FlakeDensityPercent.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("FlakeSizeMultiplier=" + FlakeSizeMultiplier.ToString("0.###", CultureInfo.InvariantCulture));
@@ -399,6 +415,51 @@ namespace DesktopSnow
             void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, int dwReserved);
             void Resolve(IntPtr hwnd, int fFlags);
             void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+        }
+
+        private static string SessionSentinelPath
+        {
+            get
+            {
+                return Path.Combine(Path.GetDirectoryName(ConfigFilePath), "session.active");
+            }
+        }
+
+        public static bool WasPreviousSessionDirty()
+        {
+            try
+            {
+                return File.Exists(SessionSentinelPath);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void MarkSessionActive(bool active)
+        {
+            try
+            {
+                string path = SessionSentinelPath;
+                if (active)
+                {
+                    string dir = Path.GetDirectoryName(path);
+                    if (!Directory.Exists(dir))
+                        Directory.CreateDirectory(dir);
+                    if (!File.Exists(path))
+                        File.WriteAllText(path, DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture), Encoding.UTF8);
+                }
+                else
+                {
+                    if (File.Exists(path))
+                        File.Delete(path);
+                }
+            }
+            catch
+            {
+                // Non-fatal
+            }
         }
 
         public static bool IsPersistentExecutablePath()

@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var measuredRamMb: Double = 0
     private var windowPollAccum: Float = 0
     private var levelAccum: Float = 0
+    private var dragScanAccum: Float = 0
+    private var dirtySessionRecovered = false
 
     // Drag smoothness tracking
     private var prevMouseDown = false
@@ -55,6 +57,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NSApp.setActivationPolicy(.accessory)
         NSApp.mainMenu = buildMainMenu()
+
+        if SnowSettings.wasPreviousSessionDirty() {
+            SnowSettings.markSessionActive(false)
+            if settings.enabled {
+                settings.enabled = false
+                settings.save()
+                dirtySessionRecovered = true
+            }
+        }
+
         setupMenuBar()
         rebuildMonitors()
 
@@ -79,9 +91,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        startPacerLoop()
-        scheduleSilentStartupUpdateCheck()
-
         if !settings.autoStartInitialized {
             if SnowSettings.isPersistentBundlePath() {
                 if !SnowSettings.isAutoStartEnabled() {
@@ -94,11 +103,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if SnowSettings.isAutoStartEnabled() && SnowSettings.isPersistentBundlePath() {
             SnowSettings.setAutoStart(true)
         }
-        if !launchedInBackground {
-            DispatchQueue.main.async { [weak self] in
-                self?.openSettings()
+
+        let showOnLaunch = !launchedInBackground || dirtySessionRecovered
+        if showOnLaunch {
+            openSettings()
+        }
+
+        SnowSettings.markSessionActive(settings.enabled)
+        if settings.enabled || settings.garlandEnabled {
+            if showOnLaunch {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    guard let self = self, self.settings.enabled || self.settings.garlandEnabled else { return }
+                    self.startPacerLoop()
+                }
+            } else {
+                startPacerLoop()
             }
         }
+        scheduleSilentStartupUpdateCheck()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -107,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        SnowSettings.markSessionActive(false)
         PacingStore.shared.stop()
     }
 
@@ -337,6 +360,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
         NSApp.setActivationPolicy(.regular)
+        if dirtySessionRecovered {
+            settingsController?.setDirtyRecovered(true)
+            dirtySessionRecovered = false
+        }
         settingsController?.showAndFocus(tabIndex: tabIndex, triggerUpdateCheck: triggerUpdateCheck, knownUpdate: knownUpdate)
     }
 
@@ -408,15 +435,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyLiveSettings() {
         enabledMenuItem?.state = settings.enabled ? .on : .off
         garlandMenuItem?.state = settings.garlandEnabled ? .on : .off
+        SnowSettings.markSessionActive(settings.enabled)
+        settingsController?.refreshSnowToggleExternal()
         PacingStore.shared.setParams(uncapped: settings.uncappedFps, fps: settings.targetFps)
         sim?.updateConfig(makeSimConfig())
         snowman?.applySettingsChanged()
         // Trigger window rescan cleanly on next cycle rather than blocking UI thread
         windowPollAccum = 10
-        if !settings.enabled {
+        if !settings.enabled && !settings.garlandEnabled {
+            PacingStore.shared.stop()
             snowman?.hideImmediate()
-            if !settings.garlandEnabled {
-                for ov in overlays { ov.renderBlank() }
+            for ov in overlays { ov.renderBlank() }
+        } else {
+            if !PacingStore.shared.isRunning {
+                startPacerLoop()
+            }
+            if !settings.enabled {
+                snowman?.hideImmediate()
             }
         }
     }
@@ -437,18 +472,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.sim = newSim
         self.snowman = SnowmanController(sim: newSim, settings: settings)
 
-        let snap = tracker.scan(
-            settleOnWindows: settings.settleOnWindows,
-            settleOnBottom: settings.settleOnBottom,
-            pauseOnFullscreen: settings.pauseOnFullscreen
-        )
-        newSim.applyWindowSnapshot(snap)
+        if settings.enabled || settings.garlandEnabled {
+            let snap = tracker.scan(
+                settleOnWindows: settings.settleOnWindows,
+                settleOnBottom: settings.settleOnBottom,
+                pauseOnFullscreen: settings.pauseOnFullscreen
+            )
+            newSim.applyWindowSnapshot(snap)
+        }
     }
 
     // MARK: High-Precision Coalesced Pacing Loop
 
     private func startPacerLoop() {
         let store = PacingStore.shared
+        guard !store.isRunning else { return }
         store.setParams(uncapped: settings.uncappedFps, fps: settings.targetFps)
         store.start()
         let queue = DispatchQueue(label: "com.desktopsnow.pacer", qos: .userInteractive)
@@ -465,7 +503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         if remNs > 2_000_000 {
                             Thread.sleep(forTimeInterval: Double(remNs - 1_200_000) / 1_000_000_000.0)
                         } else {
-                            Thread.sleep(forTimeInterval: 0.0002)
+                            Thread.sleep(forTimeInterval: 0.0005)
                         }
                         continue
                     }
@@ -477,16 +515,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 if store.tryAcquireFrame() {
                     DispatchQueue.main.async { [weak self] in
+                        let t0 = DispatchTime.now().uptimeNanoseconds
                         self?.runSingleFrame()
-                        store.releaseFrame()
+                        let dtMs = Double(DispatchTime.now().uptimeNanoseconds &- t0) / 1_000_000.0
+                        store.releaseFrame(renderMs: dtMs)
                     }
                     store.waitFrameDone(ms: 50)
+                    var extraWait = 0
+                    while store.isRunning && store.isFramePending && extraWait < 12 {
+                        store.waitFrameDone(ms: 35)
+                        extraWait += 1
+                    }
                 } else {
                     store.waitFrameDone(ms: 16)
                 }
 
-                if uncapped {
-                    sched_yield()
+                // Adaptive cooldown guarantees main RunLoop and WindowServer remain responsive even at 2000% + Uncapped
+                let nowAfter = DispatchTime.now().uptimeNanoseconds
+                if uncapped || nowAfter >= nextFrameNs {
+                    let renderMs = store.getLastRenderMs()
+                    let cooldownSec = max(0.002, min(0.035, (renderMs * 0.45) / 1000.0))
+                    Thread.sleep(forTimeInterval: cooldownSec)
                 }
             }
         }
@@ -538,9 +587,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let mouseDown = (NSEvent.pressedMouseButtons & 1) != 0
-        if mouseDown {
-            detectMovingWindowWhileMouseDown()
+        if mouseDown && !NSApp.isActive {
+            dragScanAccum += dt
+            if dragScanAccum >= 0.045 {
+                dragScanAccum = 0
+                detectMovingWindowWhileMouseDown()
+            }
         } else {
+            dragScanAccum = 0.05
             prevMouseDown = false
             prevAppRects.removeAll(keepingCapacity: true)
             draggingWindowId = 0
@@ -657,12 +711,20 @@ private final class PacingStore {
     private var framePending = false
     private var uncapped = false
     private var fps: Double = 60
+    private var lastRenderMs: Double = 1.0
 
     var isRunning: Bool {
         lock.lock()
         let r = running
         lock.unlock()
         return r
+    }
+
+    var isFramePending: Bool {
+        lock.lock()
+        let p = framePending
+        lock.unlock()
+        return p
     }
 
     func start() {
@@ -693,6 +755,13 @@ private final class PacingStore {
         return res
     }
 
+    func getLastRenderMs() -> Double {
+        lock.lock()
+        let m = lastRenderMs
+        lock.unlock()
+        return m
+    }
+
     func tryAcquireFrame() -> Bool {
         lock.lock()
         let ok = !framePending
@@ -701,9 +770,10 @@ private final class PacingStore {
         return ok
     }
 
-    func releaseFrame() {
+    func releaseFrame(renderMs: Double) {
         lock.lock()
         framePending = false
+        lastRenderMs = renderMs
         lock.unlock()
         frameDoneSem.signal()
     }

@@ -5,7 +5,10 @@ final class SnowSettings {
     static let shared = SnowSettings()
     static let didChangeNotification = Notification.Name("com.desktopsnow.settingsChanged")
 
-    var enabled = true
+    static let currentConfigFormatVersion = 2
+
+    var configFormatVersion: Int = 2
+    var enabled = false
     var density: Double = 110
     var flakeSize: Double = 1.0
     var fallSpeed: Double = 1.0
@@ -72,6 +75,8 @@ final class SnowSettings {
     }
 
     private func resetValuesOnly() {
+        configFormatVersion = SnowSettings.currentConfigFormatVersion
+        enabled = false
         density = 110
         flakeSize = 1.0
         fallSpeed = 1.0
@@ -151,6 +156,7 @@ final class SnowSettings {
             (store.object(forKey: prefix + k) as? NSNumber)?.intValue ?? cur
         }
 
+        configFormatVersion = iv("configFormatVersion", 1)
         enabled = bl("enabled", enabled)
         density = dbl("density", density)
         flakeSize = dbl("flakeSize", flakeSize)
@@ -193,10 +199,17 @@ final class SnowSettings {
             updateSource = Updater.defaultUpdateSource
         }
         clamp()
+        if configFormatVersion < SnowSettings.currentConfigFormatVersion {
+            // One-time safe migration from <= v1.3.4: start with snow paused so settings open cleanly first
+            enabled = false
+            configFormatVersion = SnowSettings.currentConfigFormatVersion
+            save()
+        }
     }
 
     func save() {
         clamp()
+        store.set(configFormatVersion, forKey: prefix + "configFormatVersion")
         store.set(enabled, forKey: prefix + "enabled")
         store.set(density, forKey: prefix + "density")
         store.set(flakeSize, forKey: prefix + "flakeSize")
@@ -281,6 +294,15 @@ final class SnowSettings {
     private static var launchAgentURL: URL {
         let lib = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first!
         return lib.appendingPathComponent("LaunchAgents/com.desktopsnow.app.plist")
+    }
+
+    static func wasPreviousSessionDirty() -> Bool {
+        UserDefaults.standard.bool(forKey: "ds.sessionActive")
+    }
+
+    static func markSessionActive(_ active: Bool) {
+        UserDefaults.standard.set(active, forKey: "ds.sessionActive")
+        UserDefaults.standard.synchronize()
     }
 
     static func isPersistentBundlePath() -> Bool {

@@ -312,7 +312,7 @@ namespace DesktopSnow
         private static void TestWindowDragSheddingAndSnowmanPassThrough()
         {
             var monitors = new List<Rectangle> { new Rectangle(0, 0, 1920, 1080) };
-            var settings = new SnowSettings { FlakeDensityPercent = 120, SnowmanEnabled = true };
+            var settings = new SnowSettings { Enabled = true, FlakeDensityPercent = 120, SnowmanEnabled = true };
             var sim = new SnowSimulation(monitors, settings);
 
             var hwnd = new IntPtr(909);

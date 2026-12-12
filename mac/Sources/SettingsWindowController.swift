@@ -379,6 +379,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private var tabButtons: [FlatButton] = []
     private var pages: [NSView] = []
     private var selectedTab = 0
+    private var btnToggleSnow: FlatButton!
+    private var lblSnowStatus: NSTextField!
+    private var dirtyRecovered = false
 
     // Tab 1 controls
     private var slDensity: ModernSliderView!
@@ -462,7 +465,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         self.onRestartForUpdate = onRestartForUpdate
 
         let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 560, height: 615),
+            contentRect: CGRect(x: 0, y: 0, width: 560, height: 655),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -505,7 +508,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     private func buildUI() {
         guard let win = window else { return }
-        let root = FlippedView(frame: CGRect(x: 0, y: 0, width: 560, height: 615))
+        let root = FlippedView(frame: CGRect(x: 0, y: 0, width: 560, height: 655))
         root.wantsLayer = true
         root.layer?.backgroundColor = bgMain.cgColor
         win.contentView = root
@@ -535,8 +538,28 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             tabButtons.append(b)
         }
 
+        // Global Snow Start/Pause bar (always visible across all tabs)
+        let snowBar = FlippedView(frame: CGRect(x: 0, y: 48, width: 560, height: 40))
+        snowBar.wantsLayer = true
+        snowBar.layer?.backgroundColor = srgbCG(19 / 255, 25 / 255, 36 / 255)
+        root.addSubview(snowBar)
+
+        btnToggleSnow = FlatButton(frame: CGRect(x: 14, y: 5, width: 168, height: 30))
+        btnToggleSnow.labelFont = NSFont.boldSystemFont(ofSize: 12)
+        btnToggleSnow.target = self
+        btnToggleSnow.action = #selector(toggleSnowTapped)
+        snowBar.addSubview(btnToggleSnow)
+
+        lblSnowStatus = makeLabel("", frame: CGRect(x: 192, y: 11, width: 354, height: 18), size: 11.5, color: textSub)
+        snowBar.addSubview(lblSnowStatus)
+
+        let snowSep = FlippedView(frame: CGRect(x: 0, y: 39, width: 560, height: 1))
+        snowSep.wantsLayer = true
+        snowSep.layer?.backgroundColor = srgbCG(38 / 255, 48 / 255, 66 / 255)
+        snowBar.addSubview(snowSep)
+
         // Pages
-        let pageRect = CGRect(x: 0, y: 48, width: 560, height: 513)
+        let pageRect = CGRect(x: 0, y: 88, width: 560, height: 513)
         let p0 = FlippedView(frame: pageRect)
         let p1 = FlippedView(frame: pageRect)
         let p2 = FlippedView(frame: pageRect)
@@ -555,7 +578,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         pages = [p0, p1, p2, p3, p4]
 
         // Footer
-        let footer = FlippedView(frame: CGRect(x: 0, y: 561, width: 560, height: 54))
+        let footer = FlippedView(frame: CGRect(x: 0, y: 601, width: 560, height: 54))
         footer.wantsLayer = true
         footer.layer?.backgroundColor = srgbCG(18 / 255, 23 / 255, 33 / 255)
         root.addSubview(footer)
@@ -1115,6 +1138,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         chkAutoInstallUpdates.state = settings.autoInstallUpdates ? .on : .off
         tfUpdateSource.stringValue = settings.updateSource
 
+        refreshSnowToggleBanner()
         refreshLabels()
         previewView.needsDisplay = true
         garlandPreviewView.needsDisplay = true
@@ -1194,6 +1218,48 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     }
 
     // MARK: Actions
+
+    func setDirtyRecovered(_ dirty: Bool) {
+        dirtyRecovered = dirty
+        refreshSnowToggleBanner()
+    }
+
+    func refreshSnowToggleExternal() {
+        if settings.enabled {
+            dirtyRecovered = false
+        }
+        refreshSnowToggleBanner()
+    }
+
+    private func refreshSnowToggleBanner() {
+        guard btnToggleSnow != nil, lblSnowStatus != nil else { return }
+        if settings.enabled {
+            btnToggleSnow.title = "Остановить снег"
+            btnToggleSnow.fillColor = srgbColor(46 / 255, 86 / 255, 134 / 255)
+            btnToggleSnow.strokeColor = srgbColor(74 / 255, 132 / 255, 198 / 255)
+            lblSnowStatus.stringValue = "Снег идёт поверх окон (пауза не мешает настройкам)"
+            lblSnowStatus.textColor = srgbColor(145 / 255, 210 / 255, 250 / 255)
+        } else if dirtyRecovered {
+            btnToggleSnow.title = "Включить снег"
+            btnToggleSnow.fillColor = srgbColor(38 / 255, 128 / 255, 78 / 255)
+            btnToggleSnow.strokeColor = srgbColor(60 / 255, 168 / 255, 108 / 255)
+            lblSnowStatus.stringValue = "Прошлый сеанс прервался — снег поставлен на паузу"
+            lblSnowStatus.textColor = srgbColor(245 / 255, 195 / 255, 110 / 255)
+        } else {
+            btnToggleSnow.title = "Включить снег"
+            btnToggleSnow.fillColor = srgbColor(38 / 255, 128 / 255, 78 / 255)
+            btnToggleSnow.strokeColor = srgbColor(60 / 255, 168 / 255, 108 / 255)
+            lblSnowStatus.stringValue = "Снег выключен — настройте параметры и включите"
+            lblSnowStatus.textColor = srgbColor(170 / 255, 192 / 255, 218 / 255)
+        }
+    }
+
+    @objc private func toggleSnowTapped() {
+        dirtyRecovered = false
+        settings.enabled = !settings.enabled
+        refreshSnowToggleBanner()
+        settings.notifyChanged(saveImmediately: true)
+    }
 
     @objc private func tabTapped(_ sender: NSButton) {
         selectTab(sender.tag)
@@ -1461,7 +1527,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     }
 
     @objc private func resetTapped() {
+        let keepEnabled = settings.enabled
         settings.resetDefaults()
+        settings.enabled = keepEnabled
+        settings.notifyChanged(saveImmediately: true)
         loadValues()
     }
 

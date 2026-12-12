@@ -61,6 +61,8 @@ namespace DesktopSnow
         private bool _cadenceInitialized;
         private bool _cadenceUseHighLoop;
         private int _cadenceFps;
+        private long _lastFrameRenderMsBits = BitConverter.DoubleToInt64Bits(1.0);
+        private bool _dirtySessionRecovered;
         private bool _disposed;
 
         // Drag smoothness tracking
@@ -82,7 +84,18 @@ namespace DesktopSnow
         public SnowAppContext(bool startInBackground = false)
         {
             bool isFirstRun = !File.Exists(SnowSettings.ConfigFilePath);
+            bool wasDirty = SnowSettings.WasPreviousSessionDirty();
             _settings = SnowSettings.Load();
+            if (wasDirty)
+            {
+                SnowSettings.MarkSessionActive(false);
+                if (_settings.Enabled)
+                {
+                    _settings.Enabled = false;
+                    _settings.Save();
+                    _dirtySessionRecovered = true;
+                }
+            }
             if (!_settings.AutoStartInitialized)
             {
                 if (SnowSettings.IsPersistentExecutablePath())
@@ -116,9 +129,14 @@ namespace DesktopSnow
             };
             _miEnabled.CheckedChanged += (s, e) =>
             {
+                if (_suppressTrayEvents) return;
                 _settings.Enabled = _miEnabled.Checked;
+                SnowSettings.MarkSessionActive(_settings.Enabled);
                 _settings.Save();
                 UpdateTrayTooltip();
+                ApplyTimerCadence();
+                if (_settingsForm != null && !_settingsForm.IsDisposed)
+                    _settingsForm.SetSnowEnabledExternal(_settings.Enabled);
                 if (!_settings.Enabled)
                 {
                     _snowman.HideImmediate();
@@ -138,6 +156,7 @@ namespace DesktopSnow
                 _settings.GarlandEnabled = _miGarland.Checked;
                 _settings.Save();
                 UpdateTrayTooltip();
+                ApplyTimerCadence();
                 if (!_settings.Enabled && !_settings.GarlandEnabled)
                     RenderBlankAll();
             };
@@ -216,17 +235,15 @@ namespace DesktopSnow
 
             _frameTimer = new System.Windows.Forms.Timer();
             _frameTimer.Tick += (s, e) => RunSingleFrame();
-            ApplyTimerCadence();
             StartOpenSettingsListener();
-            ScheduleSilentStartupUpdateCheck();
 
-            if (!startInBackground)
-            {
-                if (_overlays.Count > 0 && !_overlays[0].IsDisposed && _overlays[0].IsHandleCreated)
-                    _overlays[0].BeginInvoke((Action)OpenSettings);
-                else
-                    OpenSettings();
-            }
+            // Open Settings FIRST on interactive launch (or crash recovery) so UI is ready before snow renders
+            if (!startInBackground || _dirtySessionRecovered)
+                OpenSettings();
+
+            SnowSettings.MarkSessionActive(_settings.Enabled);
+            ApplyTimerCadence();
+            ScheduleSilentStartupUpdateCheck();
         }
 
         private void StartOpenSettingsListener()
@@ -241,10 +258,10 @@ namespace DesktopSnow
                     {
                         try
                         {
-                            if (_openSettingsEvent.WaitOne(500) && !_disposed && _overlays.Count > 0)
+                            if (_openSettingsEvent.WaitOne(500) && !_disposed)
                             {
-                                Control invoker = _overlays[0];
-                                if (!invoker.IsDisposed && invoker.IsHandleCreated)
+                                Control invoker = _overlays.Count > 0 ? (Control)_overlays[0] : _settingsForm;
+                                if (invoker != null && !invoker.IsDisposed && invoker.IsHandleCreated)
                                     invoker.BeginInvoke((Action)OpenSettings);
                             }
                         }
@@ -302,6 +319,19 @@ namespace DesktopSnow
 
         private void ApplyTimerCadence()
         {
+            if (!_settings.Enabled && !_settings.GarlandEnabled)
+            {
+                _cadenceInitialized = false;
+                _frameTimer.Stop();
+                StopHighFpsLoop();
+                if (_highPrecisionTimerActive)
+                {
+                    try { timeEndPeriod(1); } catch { }
+                    _highPrecisionTimerActive = false;
+                }
+                return;
+            }
+
             bool useHighLoop = _settings.UncappedFps || _settings.TargetFps >= 45;
             bool needHighRes = useHighLoop || _settings.TargetFps > 32;
 
@@ -384,14 +414,23 @@ namespace DesktopSnow
                         {
                             invoker.BeginInvoke((Action)(() =>
                             {
+                                long renderStart = _clock.ElapsedTicks;
                                 try { RunSingleFrame(); }
                                 finally
                                 {
+                                    double renderMs = (_clock.ElapsedTicks - renderStart) * 1000.0 / Stopwatch.Frequency;
+                                    Interlocked.Exchange(ref _lastFrameRenderMsBits, BitConverter.DoubleToInt64Bits(renderMs));
                                     Interlocked.Exchange(ref _framePending, 0);
                                     _frameDoneEvent.Set();
                                 }
                             }));
                             _frameDoneEvent.WaitOne(50);
+                            int extraWait = 0;
+                            while (_highFpsRunning && !_disposed && Interlocked.CompareExchange(ref _framePending, 0, 0) != 0 && extraWait < 12)
+                            {
+                                _frameDoneEvent.WaitOne(35);
+                                extraWait++;
+                            }
                         }
                         catch
                         {
@@ -410,10 +449,12 @@ namespace DesktopSnow
                     _frameDoneEvent.WaitOne(16);
                 }
 
-                if (uncapped)
+                // Always leave breathing room for WinForms message pump so extreme density/FPS never freezes UI clicks
+                double lastRenderMs = BitConverter.Int64BitsToDouble(Interlocked.Read(ref _lastFrameRenderMsBits));
+                if (uncapped || _clock.ElapsedTicks >= nextFrameTicks)
                 {
-                    // Yield briefly so UI events / mouse input remain ultra-snappy at uncapped rates
-                    Thread.Sleep(0);
+                    int uiCooldownMs = Math.Max(2, Math.Min(35, (int)Math.Ceiling(lastRenderMs * 0.45)));
+                    Thread.Sleep(uiCooldownMs);
                 }
             }
         }
@@ -445,8 +486,11 @@ namespace DesktopSnow
             _sim = new SnowSimulation(boundsList, _settings);
             _snowman = new SnowmanController(_sim, _settings);
 
-            WindowScanSnapshot snap = _tracker.Scan(_sim.Monitors, _workingAreas, _settings.SettleOnWindows, _settings.SettleOnTaskbar, _settings.PauseOnFullscreen);
-            _sim.ApplyWindowSnapshot(snap);
+            if (_settings.Enabled || _settings.GarlandEnabled)
+            {
+                WindowScanSnapshot snap = _tracker.Scan(_sim.Monitors, _workingAreas, _settings.SettleOnWindows, _settings.SettleOnTaskbar, _settings.PauseOnFullscreen);
+                _sim.ApplyWindowSnapshot(snap);
+            }
         }
 
         private void OnDisplaySettingsChanged(object sender, EventArgs e)
@@ -721,25 +765,32 @@ namespace DesktopSnow
                 _settings,
                 updated =>
                 {
+                    bool prevEnabled = _settings.Enabled;
                     bool prevWin = _settings.SettleOnWindows;
                     bool prevTb = _settings.SettleOnTaskbar;
                     bool prevFs = _settings.PauseOnFullscreen;
 
-                    updated.Enabled = _settings.Enabled;
                     _settings = updated;
+                    SnowSettings.MarkSessionActive(_settings.Enabled);
                     _suppressTrayEvents = true;
+                    _miEnabled.Checked = _settings.Enabled;
                     _miGarland.Checked = _settings.GarlandEnabled;
                     _suppressTrayEvents = false;
                     UpdateTrayTooltip();
                     ApplyTimerCadence();
                     _sim.UpdateSettings(_settings);
                     _snowman.UpdateSettings(_settings);
-                    if (!_settings.Enabled && !_settings.GarlandEnabled)
+                    if (!_settings.Enabled)
                     {
-                        RenderBlankAll();
-                        return;
+                        _snowman.HideImmediate();
+                        if (!_settings.GarlandEnabled)
+                        {
+                            RenderBlankAll();
+                            return;
+                        }
                     }
-                    if (prevWin != _settings.SettleOnWindows ||
+                    if (prevEnabled != _settings.Enabled ||
+                        prevWin != _settings.SettleOnWindows ||
                         prevTb != _settings.SettleOnTaskbar ||
                         prevFs != _settings.PauseOnFullscreen)
                     {
@@ -756,7 +807,9 @@ namespace DesktopSnow
                 GetTelemetry,
                 () => ExitThread(),
                 _appIcon,
-                () => ExitThread());
+                () => ExitThread(),
+                dirtyRecovered: _dirtySessionRecovered);
+            _dirtySessionRecovered = false;
             _settingsForm.Show();
             _settingsForm.BringToFront();
             _settingsForm.Activate();
@@ -824,6 +877,7 @@ namespace DesktopSnow
                 _disposed = true;
                 SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
                 StopHighFpsLoop();
+                SnowSettings.MarkSessionActive(false);
                 _frameTimer.Stop();
                 _frameTimer.Dispose();
                 if (_highPrecisionTimerActive)

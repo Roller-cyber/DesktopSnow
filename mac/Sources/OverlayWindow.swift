@@ -80,7 +80,15 @@ final class OverlayWindow: NSWindow {
     }
 
     func render(sim: SnowSimulation, memoryBudgetMb: Int) {
-        render(sim: sim, settings: nil, animTime: 0, memoryBudgetMb: memoryBudgetMb, renderSnow: true)
+        render(
+            sim: sim,
+            settings: nil,
+            animTime: 0,
+            memoryBudgetMb: memoryBudgetMb,
+            renderSnow: true,
+            cursorTrail: nil,
+            hideDesktopCursor: false
+        )
     }
 
     func render(

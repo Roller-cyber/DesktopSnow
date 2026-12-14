@@ -5,9 +5,9 @@ final class SnowSettings {
     static let shared = SnowSettings()
     static let didChangeNotification = Notification.Name("com.desktopsnow.settingsChanged")
 
-    static let currentConfigFormatVersion = 2
+    static let currentConfigFormatVersion = 3
 
-    var configFormatVersion: Int = 2
+    var configFormatVersion: Int = 3
     var enabled = false
     var density: Double = 110
     var flakeSize: Double = 1.0
@@ -47,6 +47,38 @@ final class SnowSettings {
     var autoInstallUpdates: Bool = false
     var updateSource: String = Updater.defaultUpdateSource
     var autoStartInitialized: Bool = false
+
+    // Cursor & Trail (v1.4)
+    static let cursorShapeCount = 6
+    static let trailStyleCount = 7
+    static let trailOrderLen = 8
+
+    var cursorThemeEnabled: Bool = false
+    var cursorReplaceHand: Bool = false
+    var cursorRandomEnabled: Bool = false
+    var cursorKind: Int = 0                 // 0..5 = shapes, 6 = custom file
+    var cursorSizePx: Int = 36
+    var cursorCustomFilePath: String = ""
+    var cursorCustomHotspot: Int = 0
+    var cursorShapeThemes: [Int] = [0, 0, 0, 0, 0, 0]
+    var cursorShapeUseCustom: [Bool] = [false, false, false, false, false, false]
+    var cursorShapePrimaryHex: [Int] = [0x42B8FF, 0xDA2A38, 0xFFCC3E, 0xE82E3E, 0x1EAE52, 0x3A7CE4]
+    var cursorShapeAccentHex: [Int] = [0xFFFFFF, 0xF8FBFF, 0xFFF7C6, 0xFFFFFF, 0xFFD648, 0xFFFFFF]
+    var cursorShapeDecor: [Int] = [1, 1, 2, 0, 0, 0]
+
+    var cursorTrailEnabled: Bool = false
+    var cursorTrailRandomEnabled: Bool = false
+    var cursorTrailRandomOrderEnabled: Bool = false
+    var cursorTrailStyle: Int = 0
+    var cursorTrailSizePercent: Int = 100
+    var cursorTrailLengthPercent: Int = 100
+    var cursorTrailDensityPercent: Int = 100
+    var cursorTrailStyleThemes: [Int] = [0, 0, 0, 0, 0, 0, 0]
+    var cursorTrailStyleUseCustom: [Bool] = [false, false, false, false, false, false, false]
+    var cursorTrailStyleColor1Hex: [Int] = [0xF22A38, 0xE83440, 0xE82A38, 0xFFFFFF, 0xFF364A, 0xF22A3A, 0xF22A38]
+    var cursorTrailStyleColor2Hex: [Int] = [0xFFCC18, 0xFFFFFF, 0xFFFFFF, 0x60E0FF, 0xFFD428, 0xFFCA1C, 0xFFCC18]
+    var cursorTrailStyleColor3Hex: [Int] = [0x20D85A, 0x24CE9B, 0x20C456, 0x205CE4, 0x2CE676, 0x22D45C, 0x20D85A]
+    var cursorTrailStyleColor4Hex: [Int] = [0x2C8EFF, 0x38B2FF, 0xFFD230, 0xAA68FF, 0x38A2FF, 0x3090FF, 0x2C8EFF]
 
     private var saveWorkItem: DispatchWorkItem?
     private let store = UserDefaults.standard
@@ -111,6 +143,136 @@ final class SnowSettings {
         autoCheckUpdates = true
         autoInstallUpdates = false
         updateSource = Updater.defaultUpdateSource
+
+        cursorThemeEnabled = false
+        cursorReplaceHand = false
+        cursorRandomEnabled = false
+        cursorKind = 0
+        cursorSizePx = 36
+        cursorCustomFilePath = ""
+        cursorCustomHotspot = 0
+        cursorShapeThemes = [0, 0, 0, 0, 0, 0]
+        cursorShapeUseCustom = [false, false, false, false, false, false]
+        cursorShapePrimaryHex = [0x42B8FF, 0xDA2A38, 0xFFCC3E, 0xE82E3E, 0x1EAE52, 0x3A7CE4]
+        cursorShapeAccentHex = [0xFFFFFF, 0xF8FBFF, 0xFFF7C6, 0xFFFFFF, 0xFFD648, 0xFFFFFF]
+        cursorShapeDecor = [1, 1, 2, 0, 0, 0]
+
+        cursorTrailEnabled = false
+        cursorTrailRandomEnabled = false
+        cursorTrailRandomOrderEnabled = false
+        cursorTrailStyle = 0
+        cursorTrailSizePercent = 100
+        cursorTrailLengthPercent = 100
+        cursorTrailDensityPercent = 100
+        cursorTrailStyleThemes = [0, 0, 0, 0, 0, 0, 0]
+        cursorTrailStyleUseCustom = [false, false, false, false, false, false, false]
+        cursorTrailStyleColor1Hex = [0xF22A38, 0xE83440, 0xE82A38, 0xFFFFFF, 0xFF364A, 0xF22A3A, 0xF22A38]
+        cursorTrailStyleColor2Hex = [0xFFCC18, 0xFFFFFF, 0xFFFFFF, 0x60E0FF, 0xFFD428, 0xFFCA1C, 0xFFCC18]
+        cursorTrailStyleColor3Hex = [0x20D85A, 0x24CE9B, 0x20C456, 0x205CE4, 0x2CE676, 0x22D45C, 0x20D85A]
+        cursorTrailStyleColor4Hex = [0x2C8EFF, 0x38B2FF, 0xFFD230, 0xAA68FF, 0x38A2FF, 0x3090FF, 0x2C8EFF]
+    }
+
+    private func ensureCursorArrays() {
+        let defPrim = [0x42B8FF, 0xDA2A38, 0xFFCC3E, 0xE82E3E, 0x1EAE52, 0x3A7CE4]
+        let defAcc = [0xFFFFFF, 0xF8FBFF, 0xFFF7C6, 0xFFFFFF, 0xFFD648, 0xFFFFFF]
+        let defDec = [1, 1, 2, 0, 0, 0]
+        if cursorShapeThemes.count != Self.cursorShapeCount { cursorShapeThemes = [Int](repeating: 0, count: Self.cursorShapeCount) }
+        if cursorShapeUseCustom.count != Self.cursorShapeCount { cursorShapeUseCustom = [Bool](repeating: false, count: Self.cursorShapeCount) }
+        if cursorShapePrimaryHex.count != Self.cursorShapeCount { cursorShapePrimaryHex = defPrim }
+        if cursorShapeAccentHex.count != Self.cursorShapeCount { cursorShapeAccentHex = defAcc }
+        if cursorShapeDecor.count != Self.cursorShapeCount { cursorShapeDecor = defDec }
+    }
+
+    private func ensureTrailArrays() {
+        let c1 = [0xF22A38, 0xE83440, 0xE82A38, 0xFFFFFF, 0xFF364A, 0xF22A3A, 0xF22A38]
+        let c2 = [0xFFCC18, 0xFFFFFF, 0xFFFFFF, 0x60E0FF, 0xFFD428, 0xFFCA1C, 0xFFCC18]
+        let c3 = [0x20D85A, 0x24CE9B, 0x20C456, 0x205CE4, 0x2CE676, 0x22D45C, 0x20D85A]
+        let c4 = [0x2C8EFF, 0x38B2FF, 0xFFD230, 0xAA68FF, 0x38A2FF, 0x3090FF, 0x2C8EFF]
+        if cursorTrailStyleThemes.count != Self.trailStyleCount { cursorTrailStyleThemes = [Int](repeating: 0, count: Self.trailStyleCount) }
+        if cursorTrailStyleUseCustom.count != Self.trailStyleCount { cursorTrailStyleUseCustom = [Bool](repeating: false, count: Self.trailStyleCount) }
+        if cursorTrailStyleColor1Hex.count != Self.trailStyleCount { cursorTrailStyleColor1Hex = c1 }
+        if cursorTrailStyleColor2Hex.count != Self.trailStyleCount { cursorTrailStyleColor2Hex = c2 }
+        if cursorTrailStyleColor3Hex.count != Self.trailStyleCount { cursorTrailStyleColor3Hex = c3 }
+        if cursorTrailStyleColor4Hex.count != Self.trailStyleCount { cursorTrailStyleColor4Hex = c4 }
+    }
+
+    func activeCursorTheme() -> Int {
+        ensureCursorArrays()
+        return cursorShapeThemes[min(Self.cursorShapeCount - 1, max(0, cursorKind))]
+    }
+    func setActiveCursorTheme(_ t: Int) {
+        ensureCursorArrays()
+        cursorShapeThemes[min(Self.cursorShapeCount - 1, max(0, cursorKind))] = min(4, max(0, t))
+    }
+    func activeCursorUseCustom() -> Bool {
+        ensureCursorArrays()
+        return cursorShapeUseCustom[min(Self.cursorShapeCount - 1, max(0, cursorKind))]
+    }
+    func setActiveCursorUseCustom(_ u: Bool) {
+        ensureCursorArrays()
+        cursorShapeUseCustom[min(Self.cursorShapeCount - 1, max(0, cursorKind))] = u
+    }
+    func activeCursorPrimaryHex() -> Int {
+        ensureCursorArrays()
+        return cursorShapePrimaryHex[min(Self.cursorShapeCount - 1, max(0, cursorKind))]
+    }
+    func setActiveCursorPrimaryHex(_ hex: Int) {
+        ensureCursorArrays()
+        cursorShapePrimaryHex[min(Self.cursorShapeCount - 1, max(0, cursorKind))] = hex & 0xFFFFFF
+    }
+    func activeCursorAccentHex() -> Int {
+        ensureCursorArrays()
+        return cursorShapeAccentHex[min(Self.cursorShapeCount - 1, max(0, cursorKind))]
+    }
+    func setActiveCursorAccentHex(_ hex: Int) {
+        ensureCursorArrays()
+        cursorShapeAccentHex[min(Self.cursorShapeCount - 1, max(0, cursorKind))] = hex & 0xFFFFFF
+    }
+    func activeCursorDecor() -> Int {
+        ensureCursorArrays()
+        return cursorShapeDecor[min(Self.cursorShapeCount - 1, max(0, cursorKind))]
+    }
+    func setActiveCursorDecor(_ d: Int) {
+        ensureCursorArrays()
+        cursorShapeDecor[min(Self.cursorShapeCount - 1, max(0, cursorKind))] = min(4, max(0, d))
+    }
+
+    func activeTrailTheme() -> Int {
+        ensureTrailArrays()
+        return cursorTrailStyleThemes[min(Self.trailStyleCount - 1, max(0, cursorTrailStyle))]
+    }
+    func setActiveTrailTheme(_ t: Int) {
+        ensureTrailArrays()
+        cursorTrailStyleThemes[min(Self.trailStyleCount - 1, max(0, cursorTrailStyle))] = min(4, max(0, t))
+    }
+    func activeTrailUseCustom() -> Bool {
+        ensureTrailArrays()
+        return cursorTrailStyleUseCustom[min(Self.trailStyleCount - 1, max(0, cursorTrailStyle))]
+    }
+    func setActiveTrailUseCustom(_ u: Bool) {
+        ensureTrailArrays()
+        cursorTrailStyleUseCustom[min(Self.trailStyleCount - 1, max(0, cursorTrailStyle))] = u
+    }
+    func activeTrailColorHex(slot: Int) -> Int {
+        ensureTrailArrays()
+        let st = min(Self.trailStyleCount - 1, max(0, cursorTrailStyle))
+        switch min(3, max(0, slot)) {
+        case 0: return cursorTrailStyleColor1Hex[st]
+        case 1: return cursorTrailStyleColor2Hex[st]
+        case 2: return cursorTrailStyleColor3Hex[st]
+        default: return cursorTrailStyleColor4Hex[st]
+        }
+    }
+    func setActiveTrailColorHex(slot: Int, hex: Int) {
+        ensureTrailArrays()
+        let st = min(Self.trailStyleCount - 1, max(0, cursorTrailStyle))
+        let h = hex & 0xFFFFFF
+        switch min(3, max(0, slot)) {
+        case 0: cursorTrailStyleColor1Hex[st] = h
+        case 1: cursorTrailStyleColor2Hex[st] = h
+        case 2: cursorTrailStyleColor3Hex[st] = h
+        default: cursorTrailStyleColor4Hex[st] = h
+        }
     }
 
     private func applyLowSpecPresetValues() {
@@ -198,10 +360,47 @@ final class SnowSettings {
         } else {
             updateSource = Updater.defaultUpdateSource
         }
+
+        cursorThemeEnabled = bl("cursorThemeEnabled", cursorThemeEnabled)
+        cursorReplaceHand = bl("cursorReplaceHand", cursorReplaceHand)
+        cursorRandomEnabled = bl("cursorRandomEnabled", cursorRandomEnabled)
+        cursorKind = iv("cursorKind", cursorKind)
+        cursorSizePx = iv("cursorSizePx", cursorSizePx)
+        cursorCustomFilePath = store.string(forKey: prefix + "cursorCustomFilePath") ?? ""
+        cursorCustomHotspot = iv("cursorCustomHotspot", cursorCustomHotspot)
+        if let a = store.array(forKey: prefix + "cursorShapeThemes") as? [Int], a.count == Self.cursorShapeCount { cursorShapeThemes = a }
+        if let a = store.array(forKey: prefix + "cursorShapeUseCustom") as? [Bool], a.count == Self.cursorShapeCount { cursorShapeUseCustom = a }
+        if let a = store.array(forKey: prefix + "cursorShapePrimaryHex") as? [Int], a.count == Self.cursorShapeCount { cursorShapePrimaryHex = a }
+        if let a = store.array(forKey: prefix + "cursorShapeAccentHex") as? [Int], a.count == Self.cursorShapeCount { cursorShapeAccentHex = a }
+        if let a = store.array(forKey: prefix + "cursorShapeDecor") as? [Int], a.count == Self.cursorShapeCount { cursorShapeDecor = a }
+
+        cursorTrailEnabled = bl("cursorTrailEnabled", cursorTrailEnabled)
+        cursorTrailRandomEnabled = bl("cursorTrailRandomEnabled", cursorTrailRandomEnabled)
+        cursorTrailRandomOrderEnabled = bl("cursorTrailRandomOrderEnabled", cursorTrailRandomOrderEnabled)
+        cursorTrailStyle = iv("cursorTrailStyle", cursorTrailStyle)
+        cursorTrailSizePercent = iv("cursorTrailSizePercent", cursorTrailSizePercent)
+        cursorTrailLengthPercent = iv("cursorTrailLengthPercent", cursorTrailLengthPercent)
+        cursorTrailDensityPercent = iv("cursorTrailDensityPercent", cursorTrailDensityPercent)
+        if let a = store.array(forKey: prefix + "cursorTrailStyleThemes") as? [Int], a.count == Self.trailStyleCount { cursorTrailStyleThemes = a }
+        if let a = store.array(forKey: prefix + "cursorTrailStyleUseCustom") as? [Bool], a.count == Self.trailStyleCount { cursorTrailStyleUseCustom = a }
+        if let a = store.array(forKey: prefix + "cursorTrailStyleColor1Hex") as? [Int], a.count == Self.trailStyleCount { cursorTrailStyleColor1Hex = a }
+        if let a = store.array(forKey: prefix + "cursorTrailStyleColor2Hex") as? [Int], a.count == Self.trailStyleCount { cursorTrailStyleColor2Hex = a }
+        if let a = store.array(forKey: prefix + "cursorTrailStyleColor3Hex") as? [Int], a.count == Self.trailStyleCount { cursorTrailStyleColor3Hex = a }
+        if let a = store.array(forKey: prefix + "cursorTrailStyleColor4Hex") as? [Int], a.count == Self.trailStyleCount { cursorTrailStyleColor4Hex = a }
+
         clamp()
         if configFormatVersion < SnowSettings.currentConfigFormatVersion {
-            // One-time safe migration from <= v1.3.4: start with snow paused so settings open cleanly first
-            enabled = false
+            if configFormatVersion < 2 {
+                // One-time safe migration from <= v1.3.4: start with snow paused
+                enabled = false
+            }
+            // One-time safe v1.4 migration: keep all cursor & trail options off until user enables them
+            cursorThemeEnabled = false
+            cursorReplaceHand = false
+            cursorRandomEnabled = false
+            cursorTrailEnabled = false
+            cursorTrailRandomEnabled = false
+            cursorTrailRandomOrderEnabled = false
             configFormatVersion = SnowSettings.currentConfigFormatVersion
             save()
         }
@@ -246,6 +445,33 @@ final class SnowSettings {
         store.set(autoInstallUpdates, forKey: prefix + "autoInstallUpdates")
         store.set(autoStartInitialized, forKey: prefix + "autoStartInitialized")
         store.set(updateSource.trimmingCharacters(in: .whitespacesAndNewlines), forKey: prefix + "updateSource")
+
+        store.set(cursorThemeEnabled, forKey: prefix + "cursorThemeEnabled")
+        store.set(cursorReplaceHand, forKey: prefix + "cursorReplaceHand")
+        store.set(cursorRandomEnabled, forKey: prefix + "cursorRandomEnabled")
+        store.set(cursorKind, forKey: prefix + "cursorKind")
+        store.set(cursorSizePx, forKey: prefix + "cursorSizePx")
+        store.set(cursorCustomFilePath, forKey: prefix + "cursorCustomFilePath")
+        store.set(cursorCustomHotspot, forKey: prefix + "cursorCustomHotspot")
+        store.set(cursorShapeThemes, forKey: prefix + "cursorShapeThemes")
+        store.set(cursorShapeUseCustom, forKey: prefix + "cursorShapeUseCustom")
+        store.set(cursorShapePrimaryHex, forKey: prefix + "cursorShapePrimaryHex")
+        store.set(cursorShapeAccentHex, forKey: prefix + "cursorShapeAccentHex")
+        store.set(cursorShapeDecor, forKey: prefix + "cursorShapeDecor")
+
+        store.set(cursorTrailEnabled, forKey: prefix + "cursorTrailEnabled")
+        store.set(cursorTrailRandomEnabled, forKey: prefix + "cursorTrailRandomEnabled")
+        store.set(cursorTrailRandomOrderEnabled, forKey: prefix + "cursorTrailRandomOrderEnabled")
+        store.set(cursorTrailStyle, forKey: prefix + "cursorTrailStyle")
+        store.set(cursorTrailSizePercent, forKey: prefix + "cursorTrailSizePercent")
+        store.set(cursorTrailLengthPercent, forKey: prefix + "cursorTrailLengthPercent")
+        store.set(cursorTrailDensityPercent, forKey: prefix + "cursorTrailDensityPercent")
+        store.set(cursorTrailStyleThemes, forKey: prefix + "cursorTrailStyleThemes")
+        store.set(cursorTrailStyleUseCustom, forKey: prefix + "cursorTrailStyleUseCustom")
+        store.set(cursorTrailStyleColor1Hex, forKey: prefix + "cursorTrailStyleColor1Hex")
+        store.set(cursorTrailStyleColor2Hex, forKey: prefix + "cursorTrailStyleColor2Hex")
+        store.set(cursorTrailStyleColor3Hex, forKey: prefix + "cursorTrailStyleColor3Hex")
+        store.set(cursorTrailStyleColor4Hex, forKey: prefix + "cursorTrailStyleColor4Hex")
     }
 
     func clamp() {
@@ -270,6 +496,25 @@ final class SnowSettings {
         if garlandTargetWidth > 7680 { garlandTargetWidth = 7680 }
         if garlandTargetHeight < 480 { garlandTargetHeight = 480 }
         if garlandTargetHeight > 4320 { garlandTargetHeight = 4320 }
+
+        ensureCursorArrays()
+        cursorKind = min(Self.cursorShapeCount, max(0, cursorKind))
+        cursorSizePx = min(64, max(24, cursorSizePx))
+        cursorCustomHotspot = min(2, max(0, cursorCustomHotspot))
+        cursorCustomFilePath = cursorCustomFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        for i in 0..<Self.cursorShapeCount {
+            cursorShapeThemes[i] = min(4, max(0, cursorShapeThemes[i]))
+            cursorShapeDecor[i] = min(4, max(0, cursorShapeDecor[i]))
+        }
+
+        ensureTrailArrays()
+        cursorTrailStyle = min(Self.trailStyleCount - 1, max(0, cursorTrailStyle))
+        cursorTrailSizePercent = min(200, max(50, cursorTrailSizePercent))
+        cursorTrailLengthPercent = min(250, max(40, cursorTrailLengthPercent))
+        cursorTrailDensityPercent = min(200, max(40, cursorTrailDensityPercent))
+        for i in 0..<Self.trailStyleCount {
+            cursorTrailStyleThemes[i] = min(4, max(0, cursorTrailStyleThemes[i]))
+        }
     }
 
     // MARK: Colors

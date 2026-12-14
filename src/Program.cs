@@ -67,7 +67,9 @@ namespace DesktopSnow
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                AppDomain.CurrentDomain.ProcessExit += (s, e) => CursorEngine.RestoreSystemCursors();
                 Application.Run(new SnowAppContext(startInBackground));
+                CursorEngine.RestoreSystemCursors();
             }
             return 0;
         }

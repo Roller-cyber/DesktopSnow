@@ -35,6 +35,7 @@ namespace DesktopSnow
         private readonly List<Rectangle> _workingAreas = new List<Rectangle>();
         private SnowSimulation _sim;
         private SnowmanController _snowman;
+        private CursorTrailEngine _cursorTrail;
 
         private readonly NotifyIcon _trayIcon;
         private readonly Icon _appIcon;
@@ -83,6 +84,7 @@ namespace DesktopSnow
 
         public SnowAppContext(bool startInBackground = false)
         {
+            CursorEngine.RecoverIfPreviousSessionDirty();
             bool isFirstRun = !File.Exists(SnowSettings.ConfigFilePath);
             bool wasDirty = SnowSettings.WasPreviousSessionDirty();
             _settings = SnowSettings.Load();
@@ -221,13 +223,14 @@ namespace DesktopSnow
             {
                 if (_balloonPendingUpdate != null)
                 {
-                    OpenSettings(tabIndex: 4, knownUpdate: _balloonPendingUpdate);
+                    OpenSettings(tabIndex: 5, knownUpdate: _balloonPendingUpdate);
                 }
             };
             UpdateTrayTooltip();
 
             RebuildMonitors();
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            SystemEvents.SessionEnding += OnSessionEnding;
 
             _clock.Start();
             _lastFrameTicks = _clock.ElapsedTicks;
@@ -237,11 +240,19 @@ namespace DesktopSnow
             _frameTimer.Tick += (s, e) => RunSingleFrame();
             StartOpenSettingsListener();
 
+            // Apply startup random rolls when user ticked random cursor / trail checkboxes
+            var startRng = new Random(Guid.NewGuid().GetHashCode());
+            if (_settings.CursorRandomEnabled)
+                CursorEngine.RandomizeCursor(startRng, _settings);
+            if (_settings.CursorTrailRandomEnabled)
+                TrailSpriteCache.RandomizeTrailAndFourColors(startRng, _settings);
+
             // Open Settings FIRST on interactive launch (or crash recovery) so UI is ready before snow renders
             if (!startInBackground || _dirtySessionRecovered)
                 OpenSettings();
 
             SnowSettings.MarkSessionActive(_settings.Enabled);
+            CursorEngine.ApplySystemCursor(_settings);
             ApplyTimerCadence();
             ScheduleSilentStartupUpdateCheck();
         }
@@ -299,7 +310,7 @@ namespace DesktopSnow
 
         private void UpdateTrayTooltip()
         {
-            if (_settings.Enabled || _settings.GarlandEnabled)
+            if (_settings.Enabled || _settings.GarlandEnabled || _settings.CursorTrailEnabled || _settings.CursorThemeEnabled)
                 _trayIcon.Text = "DesktopSnow — включён";
             else
                 _trayIcon.Text = "DesktopSnow — на паузе";
@@ -319,7 +330,7 @@ namespace DesktopSnow
 
         private void ApplyTimerCadence()
         {
-            if (!_settings.Enabled && !_settings.GarlandEnabled)
+            if (!_settings.Enabled && !_settings.GarlandEnabled && !_settings.CursorTrailEnabled)
             {
                 _cadenceInitialized = false;
                 _frameTimer.Stop();
@@ -485,12 +496,21 @@ namespace DesktopSnow
 
             _sim = new SnowSimulation(boundsList, _settings);
             _snowman = new SnowmanController(_sim, _settings);
+            if (_cursorTrail == null)
+                _cursorTrail = new CursorTrailEngine(boundsList);
+            else
+                _cursorTrail.UpdateMonitors(boundsList);
 
             if (_settings.Enabled || _settings.GarlandEnabled)
             {
                 WindowScanSnapshot snap = _tracker.Scan(_sim.Monitors, _workingAreas, _settings.SettleOnWindows, _settings.SettleOnTaskbar, _settings.PauseOnFullscreen);
                 _sim.ApplyWindowSnapshot(snap);
             }
+        }
+
+        private void OnSessionEnding(object sender, SessionEndingEventArgs e)
+        {
+            CursorEngine.RestoreSystemCursors();
         }
 
         private void OnDisplaySettingsChanged(object sender, EventArgs e)
@@ -527,31 +547,48 @@ namespace DesktopSnow
                 _measuredRamMb = _selfProcess.WorkingSet64 / (1024.0 * 1024.0);
             }
 
-            if (!_settings.Enabled && !_settings.GarlandEnabled)
+            if (!_settings.Enabled && !_settings.GarlandEnabled && !_settings.CursorTrailEnabled)
                 return;
 
             _garlandAnimTimeSec += dt;
+            if (_cursorTrail != null)
+                _cursorTrail.Step(dt, _settings);
 
             if (!_settings.Enabled)
             {
-                _windowPollAccum += dt;
-                if (_windowPollAccum >= 0.30f)
+                if (_settings.GarlandEnabled)
                 {
-                    _windowPollAccum = 0f;
-                    WindowScanSnapshot snap = _tracker.Scan(
-                        _sim.Monitors,
-                        _workingAreas,
-                        false,
-                        false,
-                        _settings.PauseOnFullscreen);
-                    _sim.ApplyWindowSnapshot(snap);
+                    _windowPollAccum += dt;
+                    if (_windowPollAccum >= 0.30f)
+                    {
+                        _windowPollAccum = 0f;
+                        WindowScanSnapshot snap = _tracker.Scan(
+                            _sim.Monitors,
+                            _workingAreas,
+                            false,
+                            false,
+                            _settings.PauseOnFullscreen);
+                        _sim.ApplyWindowSnapshot(snap);
+                    }
+                    for (int i = 0; i < _overlays.Count; i++)
+                    {
+                        if (_sim.IsMonitorPaused(i))
+                            _overlays[i].RenderBlank();
+                        else
+                            _overlays[i].Render(_sim, _settings, _garlandAnimTimeSec, renderSnow: false, cursorTrail: _cursorTrail);
+                    }
                 }
-                for (int i = 0; i < _overlays.Count; i++)
+                else
                 {
-                    if (_sim.IsMonitorPaused(i))
-                        _overlays[i].RenderBlank();
+                    if (_cursorTrail != null && _cursorTrail.ActiveCount > 0)
+                    {
+                        for (int i = 0; i < _overlays.Count; i++)
+                            _overlays[i].Render(_sim, _settings, _garlandAnimTimeSec, renderSnow: false, cursorTrail: _cursorTrail);
+                    }
                     else
-                        _overlays[i].Render(_sim, _settings, _garlandAnimTimeSec, renderSnow: false);
+                    {
+                        RenderBlankAll();
+                    }
                 }
                 return;
             }
@@ -639,7 +676,7 @@ namespace DesktopSnow
                 if (_sim.IsMonitorPaused(i))
                     _overlays[i].RenderBlank();
                 else
-                    _overlays[i].Render(_sim, _settings, _garlandAnimTimeSec, renderSnow: true);
+                    _overlays[i].Render(_sim, _settings, _garlandAnimTimeSec, renderSnow: true, cursorTrail: _cursorTrail);
             }
 
             if (!isDraggingWindow && !anyCapture)
@@ -737,7 +774,7 @@ namespace DesktopSnow
 
         private void OpenUpdatesFromTray()
         {
-            OpenSettings(tabIndex: 4, triggerCheck: true);
+            OpenSettings(tabIndex: 5, triggerCheck: true);
         }
 
         private void OpenSettings()
@@ -772,6 +809,7 @@ namespace DesktopSnow
 
                     _settings = updated;
                     SnowSettings.MarkSessionActive(_settings.Enabled);
+                    CursorEngine.ApplySystemCursor(_settings);
                     _suppressTrayEvents = true;
                     _miEnabled.Checked = _settings.Enabled;
                     _miGarland.Checked = _settings.GarlandEnabled;
@@ -780,10 +818,17 @@ namespace DesktopSnow
                     ApplyTimerCadence();
                     _sim.UpdateSettings(_settings);
                     _snowman.UpdateSettings(_settings);
+                    if (_cursorTrail != null)
+                    {
+                        if (_settings.CursorTrailEnabled)
+                            TrailSpriteCache.EnsureBuilt(_settings);
+                        else
+                            _cursorTrail.Clear();
+                    }
                     if (!_settings.Enabled)
                     {
                         _snowman.HideImmediate();
-                        if (!_settings.GarlandEnabled)
+                        if (!_settings.GarlandEnabled && (!_settings.CursorTrailEnabled || (_cursorTrail != null && _cursorTrail.ActiveCount == 0)))
                         {
                             RenderBlankAll();
                             return;
@@ -876,6 +921,8 @@ namespace DesktopSnow
             {
                 _disposed = true;
                 SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+                SystemEvents.SessionEnding -= OnSessionEnding;
+                CursorEngine.RestoreSystemCursors();
                 StopHighFpsLoop();
                 SnowSettings.MarkSessionActive(false);
                 _frameTimer.Stop();

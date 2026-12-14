@@ -9,10 +9,61 @@ struct TelemetrySnapshot {
     var debrisCapacity: Int = 384
 }
 
+// MARK: - Cursor Support
+
+private enum CursorTrackingManager {
+    static func arrowCursor() -> NSCursor? {
+        let s = SnowSettings.shared
+        guard s.cursorThemeEnabled else { return nil }
+        return CursorEngine.shared.buildArrowCursor(for: s)
+    }
+
+    static func handCursor() -> NSCursor? {
+        let s = SnowSettings.shared
+        guard s.cursorReplaceHand else { return nil }
+        return CursorEngine.shared.buildHandCursor(for: s)
+    }
+}
+
 // MARK: - Helpers
 
 private final class FlippedView: NSView {
+    var applyArrowCursor = false
     override var isFlipped: Bool { true }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if applyArrowCursor, let c = CursorTrackingManager.arrowCursor() {
+            addCursorRect(bounds, cursor: c)
+        }
+    }
+}
+
+private final class CursorCheckBox: NSButton {
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if let c = CursorTrackingManager.handCursor() {
+            addCursorRect(bounds, cursor: c)
+        }
+    }
+}
+
+private final class CursorPopUpButton: NSPopUpButton {
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if let c = CursorTrackingManager.handCursor() {
+            addCursorRect(bounds, cursor: c)
+        }
+    }
+}
+
+private final class CursorColorWell: NSColorWell {
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if let c = CursorTrackingManager.handCursor() {
+            addCursorRect(bounds, cursor: c)
+        }
+    }
 }
 
 private final class FlatButton: NSButton {
@@ -66,6 +117,13 @@ private final class FlatButton: NSButton {
             (title as NSString).draw(in: CGRect(x: 4, y: y, width: bounds.width - 8, height: size.height + 2), withAttributes: attrs)
         }
     }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if isEnabled, let c = CursorTrackingManager.handCursor() {
+            addCursorRect(bounds, cursor: c)
+        }
+    }
 }
 
 private final class ModernSliderView: NSView {
@@ -100,6 +158,13 @@ private final class ModernSliderView: NSView {
 
     override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
     override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if let c = CursorTrackingManager.handCursor() {
+            addCursorRect(bounds, cursor: c)
+        }
+    }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
@@ -362,6 +427,211 @@ private final class GarlandPreviewNSView: NSView {
     }
 }
 
+private final class CursorPreviewNSView: NSView {
+    private struct Stamp {
+        var x: CGFloat
+        var y: CGFloat
+        var kind: TrailParticleKind
+        var variant: UInt8
+        var alpha: CGFloat
+    }
+
+    private var timer: Timer?
+    private var animTime: Double = 0
+    private var trackingAreaRef: NSTrackingArea?
+    private var hoverPoint: NSPoint?
+
+    private var cachedSpriteKey = ""
+    private var cachedImages: [Int: NSImage] = [:]
+
+    override var isFlipped: Bool { true }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if let c = CursorTrackingManager.arrowCursor() {
+            addCursorRect(bounds, cursor: c)
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let ta = trackingAreaRef { removeTrackingArea(ta) }
+        let ta = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(ta)
+        trackingAreaRef = ta
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        hoverPoint = convert(event.locationInWindow, from: nil)
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hoverPoint = nil
+        needsDisplay = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil && timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
+                guard let self = self, !self.isHiddenOrHasHiddenAncestor else { return }
+                self.animTime += 0.04
+                self.needsDisplay = true
+            }
+        } else if window == nil {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
+    func invalidateCache() {
+        cachedSpriteKey = ""
+        cachedImages.removeAll()
+        needsDisplay = true
+    }
+
+    private func previewSpriteImage(kind: TrailParticleKind, variant: UInt8, settings s: SnowSettings) -> NSImage? {
+        TrailSpriteCache.ensureBuilt(s)
+        let res = TrailSpriteCache.resolvePalette(s)
+        let key = "\(s.cursorTrailStyle)|\(s.activeTrailUseCustom() ? 1 : 0)|\(s.activeTrailTheme())|\(res.palette4[0])|\(res.palette4[1])|\(res.palette4[2])|\(res.palette4[3])|\(s.cursorTrailSizePercent)"
+        if key != cachedSpriteKey {
+            cachedSpriteKey = key
+            cachedImages.removeAll()
+        }
+
+        let k = kind.rawValue * 4 + Int(variant & 3)
+        if let cached = cachedImages[k] {
+            return cached
+        }
+        guard let sp = TrailSpriteCache.getSprite(kind: kind, variant: variant) else { return nil }
+        var px = sp.pixels
+        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        if let ctx = CGContext(
+            data: &px,
+            width: sp.size,
+            height: sp.size,
+            bitsPerComponent: 8,
+            bytesPerRow: sp.size * 4,
+            space: cs,
+            bitmapInfo: bitmapInfo
+        ), let cgImg = ctx.makeImage() {
+            let img = NSImage(cgImage: cgImg, size: NSSize(width: sp.size, height: sp.size))
+            cachedImages[k] = img
+            return img
+        }
+        return nil
+    }
+
+    private static func pickPreviewKind(style: Int, seq: Int) -> TrailParticleKind {
+        switch style {
+        case 0: return .bulb
+        case 1: return .candyCane
+        case 2:
+            let c = seq % 3
+            return c == 0 ? .cookieMan : (c == 1 ? .cookieStar : .cookieTree)
+        case 3: return .snowflake
+        case 4: return .sparkle
+        case 5: return .ornament
+        default:
+            switch seq % 8 {
+            case 0: return .bulb
+            case 1: return .candyCane
+            case 2: return .cookieMan
+            case 3: return .ornament
+            case 4: return .sparkle
+            case 5: return .cookieStar
+            case 6: return .snowflake
+            default: return .cookieTree
+            }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let s = SnowSettings.shared
+        let halfW = bounds.width * 0.5
+
+        ctx.setFillColor(srgbCG(16 / 255, 21 / 255, 30 / 255))
+        ctx.fill(CGRect(x: 0, y: 0, width: halfW, height: bounds.height))
+
+        ctx.setFillColor(srgbCG(234 / 255, 241 / 255, 249 / 255))
+        ctx.fill(CGRect(x: halfW, y: 0, width: bounds.width - halfW, height: bounds.height))
+
+        ctx.setStrokeColor(srgbCG(54 / 255, 70 / 255, 96 / 255))
+        ctx.setLineWidth(1)
+        ctx.move(to: CGPoint(x: halfW, y: 0))
+        ctx.addLine(to: CGPoint(x: halfW, y: bounds.height))
+        ctx.strokePath()
+
+        let darkLblAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 10),
+            .foregroundColor: srgbColor(140 / 255, 162 / 255, 194 / 255)
+        ]
+        let lightLblAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 10),
+            .foregroundColor: srgbColor(72 / 255, 96 / 255, 128 / 255)
+        ]
+        ("Тёмный фон" as NSString).draw(at: CGPoint(x: 8, y: 6), withAttributes: darkLblAttrs)
+        ("Светлый фон" as NSString).draw(at: CGPoint(x: halfW + 8, y: 6), withAttributes: lightLblAttrs)
+
+        if s.cursorTrailEnabled {
+            let count = 14
+            var stamps: [Stamp] = []
+            stamps.reserveCapacity(count)
+
+            let headPhase = animTime * 2.1
+            let rx = bounds.width * 0.36
+            let ry = bounds.height * 0.25
+            let centerX = bounds.width * 0.5
+            let centerY = bounds.height * 0.56
+
+            for idx in 0..<count {
+                let frac = Double(idx) / Double(count - 1)
+                let ph = headPhase - (1.0 - frac) * 1.45
+                let px = centerX + CGFloat(sin(ph)) * rx
+                let py = centerY + CGFloat(sin(ph * 2.0)) * ry * 0.65
+                let absSeq = max(0, Int(floor(ph * 4.5)) + idx)
+                let kind = Self.pickPreviewKind(style: s.cursorTrailStyle, seq: absSeq)
+                let variant: UInt8 = s.cursorTrailRandomOrderEnabled
+                    ? UInt8(((absSeq * 7 + 3) % 4 + 4) % 4)
+                    : UInt8(absSeq & 3)
+                let alpha = CGFloat(0.25 + 0.75 * frac)
+                stamps.append(Stamp(x: px, y: py, kind: kind, variant: variant, alpha: alpha))
+            }
+
+            if s.cursorTrailStyle == 0 {
+                ctx.saveGState()
+                ctx.setLineWidth(1.6)
+                for i in 1..<stamps.count {
+                    let a = min(stamps[i - 1].alpha, stamps[i].alpha) * 0.78
+                    ctx.setStrokeColor(srgbCG(34 / 255, 96 / 255, 56 / 255, a))
+                    ctx.move(to: CGPoint(x: stamps[i - 1].x, y: stamps[i - 1].y))
+                    ctx.addLine(to: CGPoint(x: stamps[i].x, y: stamps[i].y))
+                    ctx.strokePath()
+                }
+                ctx.restoreGState()
+            }
+
+            for st in stamps {
+                if let img = previewSpriteImage(kind: st.kind, variant: st.variant, settings: s) {
+                    let drawSz = max(12.0, min(28.0, img.size.width * 0.76))
+                    let r = NSRect(x: st.x - drawSz * 0.5, y: st.y - drawSz * 0.5, width: drawSz, height: drawSz)
+                    img.draw(in: r, from: .zero, operation: .sourceOver, fraction: st.alpha)
+                }
+            }
+        }
+
+        let curSz = max(24, min(46, s.cursorSizePx))
+        let img = CursorEngine.shared.renderPreviewImage(for: s, size: curSz)
+        let leftRect = NSRect(x: halfW * 0.5 - CGFloat(curSz) * 0.5, y: bounds.height * 0.54 - CGFloat(curSz) * 0.45, width: CGFloat(curSz), height: CGFloat(curSz))
+        let rightRect = NSRect(x: halfW + halfW * 0.5 - CGFloat(curSz) * 0.5, y: bounds.height * 0.54 - CGFloat(curSz) * 0.45, width: CGFloat(curSz), height: CGFloat(curSz))
+        img.draw(in: leftRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+        img.draw(in: rightRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+    }
+}
+
 // MARK: - Main Settings Window Controller (100% Pure AppKit, macOS 10.13+)
 
 final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
@@ -406,6 +676,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     // Tab 2 controls
     private var tfFps: NSTextField!
     private var chkUncapped: NSButton!
+    private var tfMem: NSTextField!
     private var slMem: ModernSliderView!
     private var lblMemVal: NSTextField!
     private var lblMemDetails: NSTextField!
@@ -425,7 +696,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private var tfGarlandH: NSTextField!
     private var lblGarlandResInfo: NSTextField!
 
-    // Tab 4 controls
+    // Tab 4 (Snowman) controls
     private var previewView: SnowmanPreviewNSView!
     private var btnPreviewBg: FlatButton!
     private var chkSnowman: NSButton!
@@ -438,7 +709,50 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private var tfMaxSec: NSTextField!
     private var tfLifeSec: NSTextField!
 
-    // Tab 4 controls
+    // Tab 5 (Cursor & Trail) controls
+    private var cursorPreviewView: CursorPreviewNSView!
+    private var chkCursorThemeEnabled: NSButton!
+    private var chkCursorReplaceHand: NSButton!
+    private var chkCursorRandomEnabled: NSButton!
+    private var popCursorKind: NSPopUpButton!
+    private var popCursorTheme: NSPopUpButton!
+    private var slCursorSize: ModernSliderView!
+    private var lblCursorSizeVal: NSTextField!
+    private var pnlCursorShapeBox: NSView!
+    private var btnCursorCustomize: FlatButton!
+    private var pnlCursorCustom: NSView!
+    private var lblCursorHintBox: NSTextField!
+    private var wellCursorPrim: NSColorWell!
+    private var wellCursorAcc: NSColorWell!
+    private var popCursorDecor: NSPopUpButton!
+    private var pnlCursorFile: NSView!
+    private var lblCursorFileName: NSTextField!
+    private var popCursorHotspot: NSPopUpButton!
+    private var isCursorCustomOpen = false
+
+    private var chkTrailEnabled: NSButton!
+    private var chkTrailRandomColors: NSButton!
+    private var chkTrailRandomOrder: NSButton!
+    private var popTrailStyle: NSPopUpButton!
+    private var popTrailTheme: NSPopUpButton!
+    private var btnTrailCustomMode: FlatButton!
+    private var pnlTrailThemeSwatches: NSView!
+    private var lblTrailPaletteTitle: NSTextField!
+    private var trailSwatchBoxes: [FlippedView] = []
+    private var pnlTrailCustomColors: NSView!
+    private var wellTrail1: NSColorWell!
+    private var wellTrail2: NSColorWell!
+    private var wellTrail3: NSColorWell!
+    private var wellTrail4: NSColorWell!
+    private var slTrailSize: ModernSliderView!
+    private var lblTrailSizeVal: NSTextField!
+    private var slTrailLength: ModernSliderView!
+    private var lblTrailLengthVal: NSTextField!
+    private var slTrailDensity: ModernSliderView!
+    private var lblTrailDensityVal: NSTextField!
+    private var isTrailCustomOpen = false
+
+    // Tab 6 (Updates) controls
     private var chkAutoCheckUpdates: NSButton!
     private var chkAutoInstallUpdates: NSButton!
     private var tfUpdateSource: NSTextField!
@@ -465,7 +779,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         self.onRestartForUpdate = onRestartForUpdate
 
         let win = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 560, height: 655),
+            contentRect: CGRect(x: 0, y: 0, width: 620, height: 655),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -482,6 +796,24 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         loadValues()
         selectTab(0)
         win.center()
+    }
+
+    func isMouseInsideWindow() -> Bool {
+        guard let win = window, win.isVisible else { return false }
+        return win.frame.contains(NSEvent.mouseLocation)
+    }
+
+    func refreshCursorThemes() {
+        cursorPreviewView?.invalidateCache()
+        invalidateCursorRectsRecursively(window?.contentView)
+    }
+
+    private func invalidateCursorRectsRecursively(_ view: NSView?) {
+        guard let v = view, let win = window else { return }
+        win.invalidateCursorRects(for: v)
+        for sub in v.subviews {
+            invalidateCursorRectsRecursively(sub)
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -508,24 +840,26 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     private func buildUI() {
         guard let win = window else { return }
-        let root = FlippedView(frame: CGRect(x: 0, y: 0, width: 560, height: 655))
+        let root = FlippedView(frame: CGRect(x: 0, y: 0, width: 620, height: 655))
+        root.applyArrowCursor = true
         root.wantsLayer = true
         root.layer?.backgroundColor = bgMain.cgColor
         win.contentView = root
 
         // Top tab bar
-        let tabBar = FlippedView(frame: CGRect(x: 0, y: 0, width: 560, height: 48))
+        let tabBar = FlippedView(frame: CGRect(x: 0, y: 0, width: 620, height: 48))
         tabBar.wantsLayer = true
         tabBar.layer?.backgroundColor = bgDark.cgColor
         root.addSubview(tabBar)
 
-        let titles = ["Снег и физика", "FPS и память", "Гирлянда", "Снеговик", "Обновления"]
+        let titles = ["Снег и физика", "FPS и память", "Гирлянда", "Снеговик", "Курсор", "Обновления"]
         let tabRects: [CGRect] = [
-            CGRect(x: 12, y: 9, width: 118, height: 30),
-            CGRect(x: 136, y: 9, width: 108, height: 30),
-            CGRect(x: 250, y: 9, width: 92, height: 30),
-            CGRect(x: 348, y: 9, width: 92, height: 30),
-            CGRect(x: 446, y: 9, width: 102, height: 30)
+            CGRect(x: 12, y: 9, width: 114, height: 30),
+            CGRect(x: 131, y: 9, width: 104, height: 30),
+            CGRect(x: 240, y: 9, width: 84, height: 30),
+            CGRect(x: 329, y: 9, width: 86, height: 30),
+            CGRect(x: 420, y: 9, width: 82, height: 30),
+            CGRect(x: 507, y: 9, width: 101, height: 30)
         ]
         for (i, title) in titles.enumerated() {
             let b = FlatButton(frame: tabRects[i])
@@ -539,7 +873,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
 
         // Global Snow Start/Pause bar (always visible across all tabs)
-        let snowBar = FlippedView(frame: CGRect(x: 0, y: 48, width: 560, height: 40))
+        let snowBar = FlippedView(frame: CGRect(x: 0, y: 48, width: 620, height: 40))
         snowBar.wantsLayer = true
         snowBar.layer?.backgroundColor = srgbCG(19 / 255, 25 / 255, 36 / 255)
         root.addSubview(snowBar)
@@ -550,35 +884,38 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         btnToggleSnow.action = #selector(toggleSnowTapped)
         snowBar.addSubview(btnToggleSnow)
 
-        lblSnowStatus = makeLabel("", frame: CGRect(x: 192, y: 11, width: 354, height: 18), size: 11.5, color: textSub)
+        lblSnowStatus = makeLabel("", frame: CGRect(x: 192, y: 11, width: 414, height: 18), size: 11.5, color: textSub)
         snowBar.addSubview(lblSnowStatus)
 
-        let snowSep = FlippedView(frame: CGRect(x: 0, y: 39, width: 560, height: 1))
+        let snowSep = FlippedView(frame: CGRect(x: 0, y: 39, width: 620, height: 1))
         snowSep.wantsLayer = true
         snowSep.layer?.backgroundColor = srgbCG(38 / 255, 48 / 255, 66 / 255)
         snowBar.addSubview(snowSep)
 
         // Pages
-        let pageRect = CGRect(x: 0, y: 88, width: 560, height: 513)
+        let pageRect = CGRect(x: 0, y: 88, width: 620, height: 513)
         let p0 = FlippedView(frame: pageRect)
         let p1 = FlippedView(frame: pageRect)
         let p2 = FlippedView(frame: pageRect)
         let p3 = FlippedView(frame: pageRect)
         let p4 = FlippedView(frame: pageRect)
+        let p5 = FlippedView(frame: pageRect)
         buildSnowPage(p0)
         buildPerfPage(p1)
         buildGarlandPage(p2)
         buildSnowmanPage(p3)
-        buildUpdatesPage(p4)
+        buildCursorPage(p4)
+        buildUpdatesPage(p5)
         root.addSubview(p0)
         root.addSubview(p1)
         root.addSubview(p2)
         root.addSubview(p3)
         root.addSubview(p4)
-        pages = [p0, p1, p2, p3, p4]
+        root.addSubview(p5)
+        pages = [p0, p1, p2, p3, p4, p5]
 
         // Footer
-        let footer = FlippedView(frame: CGRect(x: 0, y: 601, width: 560, height: 54))
+        let footer = FlippedView(frame: CGRect(x: 0, y: 601, width: 620, height: 54))
         footer.wantsLayer = true
         footer.layer?.backgroundColor = srgbCG(18 / 255, 23 / 255, 33 / 255)
         root.addSubview(footer)
@@ -592,16 +929,16 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         btnQuit.action = #selector(quitTapped)
         footer.addSubview(btnQuit)
 
-        let hint = makeLabel("Применяется сразу.\nСнег идёт и без окна", frame: CGRect(x: 172, y: 9, width: 166, height: 36), size: 10.5, color: srgbColor(135 / 255, 175 / 255, 215 / 255))
+        let hint = makeLabel("Применяется сразу.\nСнег идёт и без окна", frame: CGRect(x: 172, y: 9, width: 216, height: 36), size: 10.5, color: srgbColor(135 / 255, 175 / 255, 215 / 255))
         footer.addSubview(hint)
 
-        let btnReset = FlatButton(frame: CGRect(x: 342, y: 12, width: 96, height: 30))
+        let btnReset = FlatButton(frame: CGRect(x: 402, y: 12, width: 96, height: 30))
         btnReset.title = "Сбросить"
         btnReset.target = self
         btnReset.action = #selector(resetTapped)
         footer.addSubview(btnReset)
 
-        let btnClose = FlatButton(frame: CGRect(x: 446, y: 12, width: 100, height: 30))
+        let btnClose = FlatButton(frame: CGRect(x: 506, y: 12, width: 100, height: 30))
         btnClose.title = "Закрыть"
         btnClose.fillColor = srgbColor(46 / 255, 124 / 255, 212 / 255)
         btnClose.strokeColor = srgbColor(76 / 255, 148 / 255, 232 / 255)
@@ -707,25 +1044,56 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
         addHeader(p, "Оперативная память (RAM) и буферы", y: &y)
 
-        (slMem, lblMemVal) = addSliderRow(p, "Бюджет памяти (МБ):", min: 64, max: 1024, step: 16, minLbl: "64 МБ", maxLbl: "1024 МБ", y: &y) { [weak self] v in
-            self?.settings.memoryBudgetMb = v
-            self?.refreshLabels()
-            self?.settings.notifyChanged()
-        }
+        p.addSubview(makeLabel("Бюджет памяти (МБ):", frame: CGRect(x: 18, y: y + 4, width: 175, height: 20), size: 12.5, color: textMain))
+        tfMem = makeField(frame: CGRect(x: 205, y: y + 1, width: 78, height: 24))
+        p.addSubview(tfMem)
 
-        lblMemDetails = makeLabel("", frame: CGRect(x: 20, y: y + 2, width: 490, height: 22), size: 11.5, color: textSub)
+        let memPresets = [64, 128, 256, 512, 1024]
+        for (idx, mb) in memPresets.enumerated() {
+            let chip = FlatButton(frame: CGRect(x: CGFloat(294 + idx * 46), y: y + 1, width: 42, height: 24))
+            chip.title = "\(mb)"
+            chip.tag = mb
+            chip.labelFont = NSFont.systemFont(ofSize: 11.5)
+            chip.fillColor = srgbColor(36 / 255, 45 / 255, 60 / 255)
+            chip.target = self
+            chip.action = #selector(memChipTapped(_:))
+            p.addSubview(chip)
+        }
+        y += 32
+
+        p.addSubview(makeLabel("Ползунок RAM:", frame: CGRect(x: 18, y: y + 4, width: 175, height: 20), size: 12, color: textSub))
+        slMem = ModernSliderView(frame: CGRect(x: 205, y: y, width: 292, height: 36))
+        slMem.minimum = 64; slMem.maximum = 1024; slMem.step = 16
+        slMem.minLabel = "64 МБ"; slMem.maxLabel = "1024 МБ"
+        slMem.onChanged = { [weak self] v in
+            guard let self = self, !self.suppressUI else { return }
+            self.settings.memoryBudgetMb = v
+            self.suppressUI = true
+            self.tfMem.stringValue = "\(Int(v.rounded()))"
+            self.suppressUI = false
+            self.refreshLabels()
+            self.settings.notifyChanged()
+        }
+        p.addSubview(slMem)
+
+        lblMemVal = makeLabel("", frame: CGRect(x: 504, y: y + 4, width: 82, height: 20), size: 12.5, color: textSub)
+        lblMemVal.alignment = .right
+        p.addSubview(lblMemVal)
+        y += 40
+
+        lblMemDetails = makeLabel("", frame: CGRect(x: 20, y: y + 2, width: 572, height: 22), size: 11.5, color: textSub)
         p.addSubview(lblMemDetails)
-        y += 38
+        y += 32
 
         addHeader(p, "Мониторинг в реальном времени", y: &y)
 
-        let telBox = FlippedView(frame: CGRect(x: 18, y: y, width: 492, height: 70))
+        let telBox = FlippedView(frame: CGRect(x: 18, y: y, width: 584, height: 70))
         telBox.wantsLayer = true
         telBox.layer?.backgroundColor = bgDark.cgColor
         telBox.layer?.cornerRadius = 6
         p.addSubview(telBox)
 
-        lblTelemetry = makeLabel("", frame: CGRect(x: 14, y: 12, width: 464, height: 46), size: 12.5, color: srgbColor(185 / 255, 225 / 255, 255 / 255))
+        lblTelemetry = makeLabel("", frame: CGRect(x: 14, y: 12, width: 556, height: 46), size: 12.5, color: srgbColor(185 / 255, 225 / 255, 255 / 255))
         lblTelemetry.font = NSFont.userFixedPitchFont(ofSize: 12.5) ?? NSFont.systemFont(ofSize: 12.5)
         telBox.addSubview(lblTelemetry)
     }
@@ -736,7 +1104,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
         chkGarlandEnabled = addCheckbox(p, "Показывать праздничную гирлянду наверху экрана", y: &y, action: #selector(checkboxChanged))
 
-        garlandPreviewView = GarlandPreviewNSView(frame: CGRect(x: 18, y: y, width: 524, height: 64))
+        garlandPreviewView = GarlandPreviewNSView(frame: CGRect(x: 18, y: y, width: 584, height: 64))
         garlandPreviewView.wantsLayer = true
         garlandPreviewView.layer?.cornerRadius = 5
         garlandPreviewView.layer?.borderWidth = 1
@@ -904,6 +1272,342 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         p.addSubview(btnSummon)
     }
 
+    private func buildCursorPage(_ p: NSView) {
+        // Left column: Festive Cursor (x: 16..272, width: 256)
+        let lx: CGFloat = 16
+        let lw: CGFloat = 256
+        var ly: CGFloat = 10
+
+        p.addSubview(makeLabel("Новогодний курсор", frame: CGRect(x: lx, y: ly, width: lw, height: 20), size: 13, bold: true, color: accentBlue))
+        ly += 22
+
+        cursorPreviewView = CursorPreviewNSView(frame: CGRect(x: lx, y: ly, width: lw, height: 108))
+        cursorPreviewView.wantsLayer = true
+        cursorPreviewView.layer?.cornerRadius = 5
+        cursorPreviewView.layer?.borderWidth = 1
+        cursorPreviewView.layer?.borderColor = srgbCG(46 / 255, 58 / 255, 78 / 255)
+        p.addSubview(cursorPreviewView)
+        ly += 114
+
+        chkCursorThemeEnabled = makeCheckbox("Заменить курсор (новогодний)", frame: CGRect(x: lx, y: ly, width: lw, height: 20), action: #selector(checkboxChanged))
+        p.addSubview(chkCursorThemeEnabled)
+        ly += 22
+
+        chkCursorReplaceHand = makeCheckbox("Заменять также курсор «рука»", frame: CGRect(x: lx, y: ly, width: lw, height: 20), action: #selector(checkboxChanged))
+        p.addSubview(chkCursorReplaceHand)
+        ly += 22
+
+        chkCursorRandomEnabled = makeCheckbox("Случайный курсор", frame: CGRect(x: lx, y: ly, width: lw, height: 20), action: #selector(checkboxChanged))
+        p.addSubview(chkCursorRandomEnabled)
+        ly += 26
+
+        p.addSubview(makeLabel("Форма:", frame: CGRect(x: lx, y: ly + 3, width: 58, height: 18), size: 12, color: textMain))
+        popCursorKind = CursorPopUpButton(frame: CGRect(x: lx + 60, y: ly, width: lw - 60, height: 24), pullsDown: false)
+        popCursorKind.addItems(withTitles: [
+            "Ледяной кристалл",
+            "Шапка Санты",
+            "Волшебная палочка",
+            "Карамельная трость",
+            "Новогодняя ёлочка",
+            "Зимняя варежка",
+            "Свой файл (.png/.ico/.cur)"
+        ])
+        popCursorKind.target = self
+        popCursorKind.action = #selector(cursorKindChanged)
+        p.addSubview(popCursorKind)
+        ly += 30
+
+        p.addSubview(makeLabel("Тема:", frame: CGRect(x: lx, y: ly + 3, width: 58, height: 18), size: 12, color: textMain))
+        popCursorTheme = CursorPopUpButton(frame: CGRect(x: lx + 60, y: ly, width: lw - 60, height: 24), pullsDown: false)
+        popCursorTheme.target = self
+        popCursorTheme.action = #selector(cursorThemeChanged)
+        p.addSubview(popCursorTheme)
+        ly += 30
+
+        p.addSubview(makeLabel("Размер:", frame: CGRect(x: lx, y: ly + 4, width: 56, height: 18), size: 12, color: textMain))
+        slCursorSize = ModernSliderView(frame: CGRect(x: lx + 58, y: ly, width: 148, height: 32))
+        slCursorSize.minimum = 24; slCursorSize.maximum = 64; slCursorSize.step = 2
+        slCursorSize.minLabel = "24"; slCursorSize.maxLabel = "64"
+        slCursorSize.onChanged = { [weak self] v in
+            guard let self = self, !self.suppressUI else { return }
+            self.settings.cursorSizePx = Int(v.rounded())
+            self.refreshLabels()
+            self.cursorPreviewView.needsDisplay = true
+            self.refreshCursorThemes()
+            self.settings.notifyChanged()
+        }
+        p.addSubview(slCursorSize)
+
+        lblCursorSizeVal = makeLabel("", frame: CGRect(x: lx + 210, y: ly + 4, width: 46, height: 18), size: 12, color: textSub)
+        lblCursorSizeVal.alignment = .right
+        p.addSubview(lblCursorSizeVal)
+        ly += 36
+
+        pnlCursorShapeBox = FlippedView(frame: CGRect(x: lx, y: ly, width: lw, height: 190))
+        p.addSubview(pnlCursorShapeBox)
+
+        btnCursorCustomize = FlatButton(frame: CGRect(x: 0, y: 0, width: lw, height: 26))
+        btnCursorCustomize.title = "Настроить в конструкторе..."
+        btnCursorCustomize.labelFont = NSFont.systemFont(ofSize: 12)
+        btnCursorCustomize.target = self
+        btnCursorCustomize.action = #selector(cursorCustomizeTapped)
+        pnlCursorShapeBox.addSubview(btnCursorCustomize)
+
+        lblCursorHintBox = makeLabel(
+            "Выбери готовую тему курсора или открой конструктор для своих цветов и декора.\n\nНа Mac форма и «рука» заменяются внутри окна, а новогодний курсор поверх стола следует за мышью.",
+            frame: CGRect(x: 0, y: 34, width: lw, height: 140),
+            size: 11,
+            color: textSub
+        )
+        pnlCursorShapeBox.addSubview(lblCursorHintBox)
+
+        pnlCursorCustom = FlippedView(frame: CGRect(x: 0, y: 32, width: lw, height: 152))
+        pnlCursorCustom.wantsLayer = true
+        pnlCursorCustom.layer?.backgroundColor = bgDark.cgColor
+        pnlCursorCustom.layer?.cornerRadius = 5
+        pnlCursorCustom.layer?.borderWidth = 1
+        pnlCursorCustom.layer?.borderColor = srgbCG(46 / 255, 58 / 255, 78 / 255)
+        pnlCursorCustom.isHidden = true
+        pnlCursorShapeBox.addSubview(pnlCursorCustom)
+
+        pnlCursorCustom.addSubview(makeLabel("Основной:", frame: CGRect(x: 8, y: 12, width: 70, height: 18), size: 11.5, color: textMain))
+        let cwPrim = CursorColorWell(frame: CGRect(x: 82, y: 10, width: 44, height: 22))
+        cwPrim.tag = 10
+        cwPrim.target = self
+        cwPrim.action = #selector(colorWellChanged(_:))
+        pnlCursorCustom.addSubview(cwPrim)
+        wellCursorPrim = cwPrim
+
+        for (i, hex) in [0x42B8FF, 0xDA2A38, 0x1EAE52, 0xFFCC3E].enumerated() {
+            let sw = FlatButton(frame: CGRect(x: CGFloat(134 + i * 28), y: 11, width: 24, height: 20))
+            sw.fillColor = SnowSettings.nsColor(hex: hex)
+            sw.strokeColor = srgbColor(120 / 255, 145 / 255, 175 / 255)
+            sw.tag = (10 << 24) | hex
+            sw.target = self
+            sw.action = #selector(swatchTapped(_:))
+            pnlCursorCustom.addSubview(sw)
+        }
+
+        pnlCursorCustom.addSubview(makeLabel("Акцент:", frame: CGRect(x: 8, y: 42, width: 70, height: 18), size: 11.5, color: textMain))
+        let cwAcc = CursorColorWell(frame: CGRect(x: 82, y: 40, width: 44, height: 22))
+        cwAcc.tag = 11
+        cwAcc.target = self
+        cwAcc.action = #selector(colorWellChanged(_:))
+        pnlCursorCustom.addSubview(cwAcc)
+        wellCursorAcc = cwAcc
+
+        for (i, hex) in [0xFFFFFF, 0xFFE464, 0xA8E8FF, 0xFFD8D8].enumerated() {
+            let sw = FlatButton(frame: CGRect(x: CGFloat(134 + i * 28), y: 41, width: 24, height: 20))
+            sw.fillColor = SnowSettings.nsColor(hex: hex)
+            sw.strokeColor = srgbColor(120 / 255, 145 / 255, 175 / 255)
+            sw.tag = (11 << 24) | hex
+            sw.target = self
+            sw.action = #selector(swatchTapped(_:))
+            pnlCursorCustom.addSubview(sw)
+        }
+
+        pnlCursorCustom.addSubview(makeLabel("Декор:", frame: CGRect(x: 8, y: 74, width: 58, height: 18), size: 11.5, color: textMain))
+        popCursorDecor = CursorPopUpButton(frame: CGRect(x: 70, y: 71, width: lw - 78, height: 24), pullsDown: false)
+        for d in 0...4 { popCursorDecor.addItem(withTitle: CursorEngine.decorDisplayName(d)) }
+        popCursorDecor.target = self
+        popCursorDecor.action = #selector(cursorDecorChanged)
+        pnlCursorCustom.addSubview(popCursorDecor)
+
+        let btnCurReset = FlatButton(frame: CGRect(x: 8, y: 108, width: lw - 16, height: 26))
+        btnCurReset.title = "Вернуть готовую тему"
+        btnCurReset.labelFont = NSFont.systemFont(ofSize: 11.5)
+        btnCurReset.target = self
+        btnCurReset.action = #selector(cursorResetThemeTapped)
+        pnlCursorCustom.addSubview(btnCurReset)
+
+        pnlCursorFile = FlippedView(frame: CGRect(x: lx, y: ly, width: lw, height: 150))
+        pnlCursorFile.isHidden = true
+        p.addSubview(pnlCursorFile)
+
+        let btnBrowse = FlatButton(frame: CGRect(x: 0, y: 0, width: lw, height: 28))
+        btnBrowse.title = "Выбрать файл (.png/.ico/.cur/.icns)..."
+        btnBrowse.target = self
+        btnBrowse.action = #selector(cursorBrowseTapped)
+        pnlCursorFile.addSubview(btnBrowse)
+
+        lblCursorFileName = makeLabel("Файл не выбран", frame: CGRect(x: 0, y: 34, width: lw, height: 34), size: 11, color: textSub)
+        pnlCursorFile.addSubview(lblCursorFileName)
+
+        pnlCursorFile.addSubview(makeLabel("Точка клика:", frame: CGRect(x: 0, y: 76, width: 88, height: 18), size: 12, color: textMain))
+        popCursorHotspot = CursorPopUpButton(frame: CGRect(x: 92, y: 73, width: lw - 92, height: 24), pullsDown: false)
+        popCursorHotspot.addItems(withTitles: ["Левый верхний угол", "По центру", "Верхний центр"])
+        popCursorHotspot.target = self
+        popCursorHotspot.action = #selector(cursorHotspotChanged)
+        pnlCursorFile.addSubview(popCursorHotspot)
+
+        // Right column: Festive Cursor Trail (x: 288..604, width: 316)
+        let rx: CGFloat = 288
+        let rw: CGFloat = 316
+        var ry: CGFloat = 10
+
+        p.addSubview(makeLabel("Новогодний след за курсором", frame: CGRect(x: rx, y: ry, width: rw, height: 20), size: 13, bold: true, color: accentBlue))
+        ry += 24
+
+        chkTrailEnabled = makeCheckbox("Включить след от курсора", frame: CGRect(x: rx, y: ry, width: rw, height: 20), action: #selector(checkboxChanged))
+        p.addSubview(chkTrailEnabled)
+        ry += 22
+
+        chkTrailRandomColors = makeCheckbox("Случайный след (4 разных цвета)", frame: CGRect(x: rx, y: ry, width: rw, height: 20), action: #selector(checkboxChanged))
+        p.addSubview(chkTrailRandomColors)
+        ry += 22
+
+        chkTrailRandomOrder = makeCheckbox("Случайный порядок цветов", frame: CGRect(x: rx, y: ry, width: rw, height: 20), action: #selector(checkboxChanged))
+        p.addSubview(chkTrailRandomOrder)
+        ry += 28
+
+        p.addSubview(makeLabel("Вид следа:", frame: CGRect(x: rx, y: ry + 3, width: 82, height: 18), size: 12, color: textMain))
+        popTrailStyle = CursorPopUpButton(frame: CGRect(x: rx + 84, y: ry, width: rw - 84, height: 24), pullsDown: false)
+        popTrailStyle.addItems(withTitles: [
+            "Гирлянда (огоньки на проводе)",
+            "Карамельные трости",
+            "Имбирные пряники",
+            "Морозные снежинки",
+            "Звёздные искры",
+            "Ёлочные шарики и игрушки",
+            "Новогодний микс"
+        ])
+        popTrailStyle.target = self
+        popTrailStyle.action = #selector(trailStyleChanged)
+        p.addSubview(popTrailStyle)
+        ry += 30
+
+        p.addSubview(makeLabel("Тема следа:", frame: CGRect(x: rx, y: ry + 3, width: 82, height: 18), size: 12, color: textMain))
+        popTrailTheme = CursorPopUpButton(frame: CGRect(x: rx + 84, y: ry, width: rw - 84, height: 24), pullsDown: false)
+        popTrailTheme.target = self
+        popTrailTheme.action = #selector(trailThemeChanged)
+        p.addSubview(popTrailTheme)
+        ry += 30
+
+        btnTrailCustomMode = FlatButton(frame: CGRect(x: rx, y: ry, width: rw, height: 26))
+        btnTrailCustomMode.title = "Сделать по-своему (свои 4 цвета)..."
+        btnTrailCustomMode.labelFont = NSFont.systemFont(ofSize: 12)
+        btnTrailCustomMode.target = self
+        btnTrailCustomMode.action = #selector(trailCustomModeTapped)
+        p.addSubview(btnTrailCustomMode)
+        ry += 32
+
+        pnlTrailThemeSwatches = FlippedView(frame: CGRect(x: rx, y: ry, width: rw, height: 84))
+        pnlTrailThemeSwatches.wantsLayer = true
+        pnlTrailThemeSwatches.layer?.backgroundColor = bgDark.cgColor
+        pnlTrailThemeSwatches.layer?.cornerRadius = 5
+        pnlTrailThemeSwatches.layer?.borderWidth = 1
+        pnlTrailThemeSwatches.layer?.borderColor = srgbCG(46 / 255, 58 / 255, 78 / 255)
+        p.addSubview(pnlTrailThemeSwatches)
+
+        lblTrailPaletteTitle = makeLabel("Цвета темы:", frame: CGRect(x: 10, y: 6, width: rw - 20, height: 18), size: 11.5, bold: true, color: textMain)
+        pnlTrailThemeSwatches.addSubview(lblTrailPaletteTitle)
+
+        trailSwatchBoxes.removeAll()
+        for i in 0..<4 {
+            let box = FlippedView(frame: CGRect(x: CGFloat(10 + i * 44), y: 28, width: 34, height: 20))
+            box.wantsLayer = true
+            box.layer?.cornerRadius = 3
+            box.layer?.borderWidth = 1
+            box.layer?.borderColor = srgbCG(110 / 255, 136 / 255, 170 / 255)
+            pnlTrailThemeSwatches.addSubview(box)
+            trailSwatchBoxes.append(box)
+        }
+        pnlTrailThemeSwatches.addSubview(makeLabel(
+            "У каждого вида следа своя тема. Нажми кнопку выше, чтобы выбрать свои 4 цвета.",
+            frame: CGRect(x: 10, y: 52, width: rw - 20, height: 28),
+            size: 10.5,
+            color: textSub
+        ))
+
+        pnlTrailCustomColors = FlippedView(frame: CGRect(x: rx, y: ry, width: rw, height: 84))
+        pnlTrailCustomColors.wantsLayer = true
+        pnlTrailCustomColors.layer?.backgroundColor = bgDark.cgColor
+        pnlTrailCustomColors.layer?.cornerRadius = 5
+        pnlTrailCustomColors.layer?.borderWidth = 1
+        pnlTrailCustomColors.layer?.borderColor = srgbCG(46 / 255, 58 / 255, 78 / 255)
+        pnlTrailCustomColors.isHidden = true
+        p.addSubview(pnlTrailCustomColors)
+
+        pnlTrailCustomColors.addSubview(makeLabel("Свои 4 цвета следа:", frame: CGRect(x: 10, y: 7, width: 170, height: 18), size: 11.5, bold: true, color: textMain))
+        let btnTrailBack = FlatButton(frame: CGRect(x: 196, y: 5, width: 110, height: 22))
+        btnTrailBack.title = "Взять из темы"
+        btnTrailBack.labelFont = NSFont.systemFont(ofSize: 11)
+        btnTrailBack.target = self
+        btnTrailBack.action = #selector(trailResetThemeTapped)
+        pnlTrailCustomColors.addSubview(btnTrailBack)
+
+        let tWell1 = CursorColorWell(frame: CGRect(x: 10, y: 32, width: 66, height: 24))
+        let tWell2 = CursorColorWell(frame: CGRect(x: 86, y: 32, width: 66, height: 24))
+        let tWell3 = CursorColorWell(frame: CGRect(x: 162, y: 32, width: 66, height: 24))
+        let tWell4 = CursorColorWell(frame: CGRect(x: 238, y: 32, width: 66, height: 24))
+        for (idx, w) in [tWell1, tWell2, tWell3, tWell4].enumerated() {
+            w.tag = 20 + idx
+            w.target = self
+            w.action = #selector(colorWellChanged(_:))
+            pnlTrailCustomColors.addSubview(w)
+        }
+        wellTrail1 = tWell1; wellTrail2 = tWell2; wellTrail3 = tWell3; wellTrail4 = tWell4
+        pnlTrailCustomColors.addSubview(makeLabel("Нажми на квадрат, чтобы задать свой цвет", frame: CGRect(x: 10, y: 61, width: rw - 20, height: 16), size: 10.5, color: textSub))
+        ry += 92
+
+        // 3 Trail sliders
+        p.addSubview(makeLabel("Размер:", frame: CGRect(x: rx, y: ry + 4, width: 92, height: 18), size: 12, color: textMain))
+        slTrailSize = ModernSliderView(frame: CGRect(x: rx + 94, y: ry, width: 170, height: 34))
+        slTrailSize.minimum = 50; slTrailSize.maximum = 200; slTrailSize.step = 5
+        slTrailSize.minLabel = "50%"; slTrailSize.maxLabel = "200%"
+        slTrailSize.onChanged = { [weak self] v in
+            guard let self = self, !self.suppressUI else { return }
+            self.settings.cursorTrailSizePercent = Int(v.rounded())
+            self.refreshLabels()
+            self.cursorPreviewView.invalidateCache()
+            self.settings.notifyChanged()
+        }
+        p.addSubview(slTrailSize)
+        lblTrailSizeVal = makeLabel("", frame: CGRect(x: rx + 266, y: ry + 4, width: 50, height: 18), size: 12, color: textSub)
+        lblTrailSizeVal.alignment = .right
+        p.addSubview(lblTrailSizeVal)
+        ry += 38
+
+        p.addSubview(makeLabel("Длина следа:", frame: CGRect(x: rx, y: ry + 4, width: 92, height: 18), size: 12, color: textMain))
+        slTrailLength = ModernSliderView(frame: CGRect(x: rx + 94, y: ry, width: 170, height: 34))
+        slTrailLength.minimum = 40; slTrailLength.maximum = 250; slTrailLength.step = 5
+        slTrailLength.minLabel = "40%"; slTrailLength.maxLabel = "250%"
+        slTrailLength.onChanged = { [weak self] v in
+            guard let self = self, !self.suppressUI else { return }
+            self.settings.cursorTrailLengthPercent = Int(v.rounded())
+            self.refreshLabels()
+            self.settings.notifyChanged()
+        }
+        p.addSubview(slTrailLength)
+        lblTrailLengthVal = makeLabel("", frame: CGRect(x: rx + 266, y: ry + 4, width: 50, height: 18), size: 12, color: textSub)
+        lblTrailLengthVal.alignment = .right
+        p.addSubview(lblTrailLengthVal)
+        ry += 38
+
+        p.addSubview(makeLabel("Плотность:", frame: CGRect(x: rx, y: ry + 4, width: 92, height: 18), size: 12, color: textMain))
+        slTrailDensity = ModernSliderView(frame: CGRect(x: rx + 94, y: ry, width: 170, height: 34))
+        slTrailDensity.minimum = 40; slTrailDensity.maximum = 200; slTrailDensity.step = 5
+        slTrailDensity.minLabel = "40%"; slTrailDensity.maxLabel = "200%"
+        slTrailDensity.onChanged = { [weak self] v in
+            guard let self = self, !self.suppressUI else { return }
+            self.settings.cursorTrailDensityPercent = Int(v.rounded())
+            self.refreshLabels()
+            self.settings.notifyChanged()
+        }
+        p.addSubview(slTrailDensity)
+        lblTrailDensityVal = makeLabel("", frame: CGRect(x: rx + 266, y: ry + 4, width: 50, height: 18), size: 12, color: textSub)
+        lblTrailDensityVal.alignment = .right
+        p.addSubview(lblTrailDensityVal)
+        ry += 40
+
+        p.addSubview(makeLabel(
+            "• След работает даже при выключенном снеге.\n• Галочки случайности перемешивают цвета при включении и при запуске.",
+            frame: CGRect(x: rx, y: ry, width: rw, height: 48),
+            size: 11,
+            color: textSub
+        ))
+    }
+
     private func buildUpdatesPage(_ p: NSView) {
         var y: CGFloat = 18
         addHeader(p, "Обновления по сети", y: &y)
@@ -1026,7 +1730,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     }
 
     private func makeCheckbox(_ title: String, frame: CGRect, action: Selector) -> NSButton {
-        let chk = NSButton(checkboxWithTitle: title, target: self, action: action)
+        let chk = CursorCheckBox(checkboxWithTitle: title, target: self, action: action)
         chk.frame = frame
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12.5),
@@ -1040,7 +1744,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         p.addSubview(makeLabel(title, frame: CGRect(x: x, y: y, width: 280, height: 18), size: 12.5, color: textMain))
         y += 22
 
-        let well = NSColorWell(frame: CGRect(x: x, y: y, width: 48, height: 24))
+        let well = CursorColorWell(frame: CGRect(x: x, y: y, width: 48, height: 24))
         well.tag = tag
         well.target = self
         well.action = #selector(colorWellChanged(_:))
@@ -1103,6 +1807,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         tfFps.stringValue = "\(Int(settings.targetFps.rounded()))"
         tfFps.isEnabled = !settings.uncappedFps
         chkUncapped.state = settings.uncappedFps ? .on : .off
+        tfMem.stringValue = "\(Int(settings.memoryBudgetMb.rounded()))"
         slMem.value = settings.memoryBudgetMb
 
         chkSnowman.state = settings.snowmanEnabled ? .on : .off
@@ -1138,10 +1843,99 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         chkAutoInstallUpdates.state = settings.autoInstallUpdates ? .on : .off
         tfUpdateSource.stringValue = settings.updateSource
 
+        syncCursorControlsToSettings()
+        syncTrailControlsToSettings()
         refreshSnowToggleBanner()
         refreshLabels()
         previewView.needsDisplay = true
         garlandPreviewView.needsDisplay = true
+        cursorPreviewView.invalidateCache()
+        refreshCursorThemes()
+    }
+
+    private func syncCursorControlsToSettings() {
+        chkCursorThemeEnabled.state = settings.cursorThemeEnabled ? .on : .off
+        chkCursorReplaceHand.state = settings.cursorReplaceHand ? .on : .off
+        chkCursorRandomEnabled.state = settings.cursorRandomEnabled ? .on : .off
+
+        let kind = max(0, min(SnowSettings.cursorShapeCount, settings.cursorKind))
+        popCursorKind.selectItem(at: kind)
+        slCursorSize.value = Double(settings.cursorSizePx)
+
+        let isFile = (kind == 6)
+        pnlCursorShapeBox.isHidden = isFile
+        pnlCursorFile.isHidden = !isFile
+        popCursorTheme.isEnabled = !isFile
+
+        if isFile {
+            let fileName = (settings.cursorCustomFilePath as NSString).lastPathComponent
+            lblCursorFileName.stringValue = fileName.isEmpty ? "Файл не выбран" : fileName
+            popCursorHotspot.selectItem(at: max(0, min(2, settings.cursorCustomHotspot)))
+        } else {
+            popCursorTheme.removeAllItems()
+            popCursorTheme.addItems(withTitles: CursorEngine.themeNames(forShape: kind))
+            if settings.activeCursorUseCustom() {
+                popCursorTheme.addItem(withTitle: "Свой стиль (из конструктора)")
+                popCursorTheme.selectItem(at: 5)
+                isCursorCustomOpen = true
+            } else {
+                popCursorTheme.selectItem(at: settings.activeCursorTheme())
+            }
+            let spec = CursorEngine.resolveVisualSpec(settings)
+            wellCursorPrim.color = SnowSettings.nsColor(hex: spec.primaryHex)
+            wellCursorAcc.color = SnowSettings.nsColor(hex: spec.accentHex)
+            popCursorDecor.selectItem(at: max(0, min(4, spec.decor)))
+
+            pnlCursorCustom.isHidden = !isCursorCustomOpen
+            lblCursorHintBox.isHidden = isCursorCustomOpen
+            btnCursorCustomize.title = isCursorCustomOpen ? "Скрыть конструктор" : "Настроить в конструкторе..."
+        }
+    }
+
+    private func syncTrailControlsToSettings() {
+        chkTrailEnabled.state = settings.cursorTrailEnabled ? .on : .off
+        chkTrailRandomColors.state = settings.cursorTrailRandomEnabled ? .on : .off
+        chkTrailRandomOrder.state = settings.cursorTrailRandomOrderEnabled ? .on : .off
+
+        let style = max(0, min(SnowSettings.trailStyleCount - 1, settings.cursorTrailStyle))
+        popTrailStyle.selectItem(at: style)
+
+        popTrailTheme.removeAllItems()
+        let themeNames = TrailSpriteCache.themeNames(forStyle: style)
+        popTrailTheme.addItems(withTitles: themeNames)
+        let useCustom = settings.activeTrailUseCustom()
+        if useCustom {
+            popTrailTheme.addItem(withTitle: "Свои цвета")
+            popTrailTheme.selectItem(at: 5)
+            isTrailCustomOpen = true
+        } else {
+            popTrailTheme.selectItem(at: settings.activeTrailTheme())
+        }
+
+        let pal = TrailSpriteCache.resolvePalette(settings).palette4
+        for i in 0..<min(4, trailSwatchBoxes.count) {
+            trailSwatchBoxes[i].layer?.backgroundColor = CursorEngine.cgColor(pal[i])
+        }
+        if useCustom {
+            lblTrailPaletteTitle.stringValue = "Свои 4 цвета:"
+        } else {
+            let th = settings.activeTrailTheme()
+            let tName = th < themeNames.count ? themeNames[th] : ""
+            lblTrailPaletteTitle.stringValue = "Цвета «\(tName)»:"
+        }
+
+        wellTrail1.color = SnowSettings.nsColor(hex: settings.activeTrailColorHex(slot: 0))
+        wellTrail2.color = SnowSettings.nsColor(hex: settings.activeTrailColorHex(slot: 1))
+        wellTrail3.color = SnowSettings.nsColor(hex: settings.activeTrailColorHex(slot: 2))
+        wellTrail4.color = SnowSettings.nsColor(hex: settings.activeTrailColorHex(slot: 3))
+
+        pnlTrailThemeSwatches.isHidden = isTrailCustomOpen
+        pnlTrailCustomColors.isHidden = !isTrailCustomOpen
+        btnTrailCustomMode.title = isTrailCustomOpen ? "Скрыть свои цвета" : "Сделать по-своему (свои 4 цвета)..."
+
+        slTrailSize.value = Double(settings.cursorTrailSizePercent)
+        slTrailLength.value = Double(settings.cursorTrailLengthPercent)
+        slTrailDensity.value = Double(settings.cursorTrailDensityPercent)
     }
 
     private func refreshLabels() {
@@ -1151,6 +1945,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         lblTurbVal.stringValue = String(format: "%.1fx", settings.turbulence)
         lblWinPileVal.stringValue = "\(Int(settings.maxWindowPile.rounded())) px"
         lblBotPileVal.stringValue = "\(Int(settings.maxBottomPile.rounded())) px"
+        lblCursorSizeVal.stringValue = "\(settings.cursorSizePx) px"
+        lblTrailSizeVal.stringValue = "\(settings.cursorTrailSizePercent)%"
+        lblTrailLengthVal.stringValue = "\(settings.cursorTrailLengthPercent)%"
+        lblTrailDensityVal.stringValue = "\(settings.cursorTrailDensityPercent)%"
 
         let mem = Int(settings.memoryBudgetMb.rounded())
         lblMemVal.stringValue = "\(mem) МБ"
@@ -1297,9 +2095,183 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         tfGarlandH.isEnabled = !nextAuto
         settings.autoCheckUpdates = chkAutoCheckUpdates.state == .on
         settings.autoInstallUpdates = chkAutoInstallUpdates.state == .on
+
+        let prevRandCur = settings.cursorRandomEnabled
+        let prevRandTrail = settings.cursorTrailRandomEnabled
+        settings.cursorThemeEnabled = chkCursorThemeEnabled.state == .on
+        settings.cursorReplaceHand = chkCursorReplaceHand.state == .on
+        settings.cursorRandomEnabled = chkCursorRandomEnabled.state == .on
+        settings.cursorTrailEnabled = chkTrailEnabled.state == .on
+        settings.cursorTrailRandomEnabled = chkTrailRandomColors.state == .on
+        settings.cursorTrailRandomOrderEnabled = chkTrailRandomOrder.state == .on
+
+        if settings.cursorRandomEnabled && !prevRandCur {
+            CursorEngine.randomizeCursor(into: settings)
+        }
+        if settings.cursorTrailRandomEnabled && !prevRandTrail {
+            TrailSpriteCache.randomizeTrailAndFourColors(into: settings)
+        }
+
+        suppressUI = true
+        syncCursorControlsToSettings()
+        syncTrailControlsToSettings()
+        suppressUI = false
+
         previewView.needsDisplay = true
         garlandPreviewView.needsDisplay = true
+        cursorPreviewView.invalidateCache()
+        refreshCursorThemes()
         refreshLabels()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func cursorKindChanged() {
+        guard !suppressUI else { return }
+        settings.cursorKind = max(0, min(SnowSettings.cursorShapeCount, popCursorKind.indexOfSelectedItem))
+        settings.cursorRandomEnabled = false
+        suppressUI = true
+        syncCursorControlsToSettings()
+        suppressUI = false
+        cursorPreviewView.needsDisplay = true
+        refreshCursorThemes()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func cursorThemeChanged() {
+        guard !suppressUI else { return }
+        let idx = popCursorTheme.indexOfSelectedItem
+        guard idx >= 0 && idx < 5 else { return }
+        settings.cursorRandomEnabled = false
+        settings.setActiveCursorTheme(idx)
+        settings.setActiveCursorUseCustom(false)
+        isCursorCustomOpen = false
+        suppressUI = true
+        syncCursorControlsToSettings()
+        suppressUI = false
+        cursorPreviewView.needsDisplay = true
+        refreshCursorThemes()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func cursorCustomizeTapped() {
+        isCursorCustomOpen = !isCursorCustomOpen
+        if isCursorCustomOpen && !settings.activeCursorUseCustom() {
+            let spec = CursorEngine.resolveVisualSpec(settings)
+            settings.setActiveCursorPrimaryHex(spec.primaryHex)
+            settings.setActiveCursorAccentHex(spec.accentHex)
+            settings.setActiveCursorDecor(spec.decor)
+            settings.setActiveCursorUseCustom(true)
+        }
+        suppressUI = true
+        syncCursorControlsToSettings()
+        suppressUI = false
+        cursorPreviewView.needsDisplay = true
+        refreshCursorThemes()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func cursorResetThemeTapped() {
+        settings.cursorRandomEnabled = false
+        settings.setActiveCursorUseCustom(false)
+        isCursorCustomOpen = false
+        suppressUI = true
+        syncCursorControlsToSettings()
+        suppressUI = false
+        cursorPreviewView.needsDisplay = true
+        refreshCursorThemes()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func cursorDecorChanged() {
+        guard !suppressUI else { return }
+        settings.cursorRandomEnabled = false
+        settings.setActiveCursorUseCustom(true)
+        settings.setActiveCursorDecor(max(0, min(4, popCursorDecor.indexOfSelectedItem)))
+        suppressUI = true
+        syncCursorControlsToSettings()
+        suppressUI = false
+        cursorPreviewView.needsDisplay = true
+        refreshCursorThemes()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func cursorBrowseTapped() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedFileTypes = ["png", "ico", "cur", "icns", "jpg", "jpeg", "tiff", "gif"]
+        if panel.runModal() == .OK, let url = panel.url {
+            settings.cursorKind = 6
+            settings.cursorCustomFilePath = url.path
+            settings.cursorRandomEnabled = false
+            suppressUI = true
+            syncCursorControlsToSettings()
+            suppressUI = false
+            cursorPreviewView.needsDisplay = true
+            refreshCursorThemes()
+            settings.notifyChanged(saveImmediately: true)
+        }
+    }
+
+    @objc private func cursorHotspotChanged() {
+        guard !suppressUI else { return }
+        settings.cursorCustomHotspot = max(0, min(2, popCursorHotspot.indexOfSelectedItem))
+        cursorPreviewView.needsDisplay = true
+        refreshCursorThemes()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func trailStyleChanged() {
+        guard !suppressUI else { return }
+        settings.cursorTrailRandomEnabled = false
+        settings.cursorTrailStyle = max(0, min(SnowSettings.trailStyleCount - 1, popTrailStyle.indexOfSelectedItem))
+        isTrailCustomOpen = settings.activeTrailUseCustom()
+        suppressUI = true
+        syncTrailControlsToSettings()
+        suppressUI = false
+        cursorPreviewView.invalidateCache()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func trailThemeChanged() {
+        guard !suppressUI else { return }
+        let idx = popTrailTheme.indexOfSelectedItem
+        guard idx >= 0 && idx < 5 else { return }
+        settings.cursorTrailRandomEnabled = false
+        settings.setActiveTrailTheme(idx)
+        settings.setActiveTrailUseCustom(false)
+        isTrailCustomOpen = false
+        suppressUI = true
+        syncTrailControlsToSettings()
+        suppressUI = false
+        cursorPreviewView.invalidateCache()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func trailCustomModeTapped() {
+        isTrailCustomOpen = !isTrailCustomOpen
+        if isTrailCustomOpen && !settings.activeTrailUseCustom() {
+            let pal = TrailSpriteCache.resolvePalette(settings).palette4
+            for i in 0..<4 { settings.setActiveTrailColorHex(slot: i, hex: pal[i]) }
+            settings.setActiveTrailUseCustom(true)
+        }
+        settings.cursorTrailRandomEnabled = false
+        suppressUI = true
+        syncTrailControlsToSettings()
+        suppressUI = false
+        cursorPreviewView.invalidateCache()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
+    @objc private func trailResetThemeTapped() {
+        settings.cursorTrailRandomEnabled = false
+        settings.setActiveTrailUseCustom(false)
+        isTrailCustomOpen = false
+        suppressUI = true
+        syncTrailControlsToSettings()
+        suppressUI = false
+        cursorPreviewView.invalidateCache()
         settings.notifyChanged(saveImmediately: true)
     }
 
@@ -1362,6 +2334,17 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         settings.notifyChanged(saveImmediately: true)
     }
 
+    @objc private func memChipTapped(_ sender: NSButton) {
+        settings.memoryBudgetMb = Double(sender.tag)
+        settings.clamp()
+        suppressUI = true
+        tfMem.stringValue = "\(Int(settings.memoryBudgetMb.rounded()))"
+        slMem.value = settings.memoryBudgetMb
+        suppressUI = false
+        refreshLabels()
+        settings.notifyChanged(saveImmediately: true)
+    }
+
     @objc private func lowSpecPresetTapped() {
         settings.applyLowSpecPreset()
         loadValues()
@@ -1393,9 +2376,35 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             popGarlandColor.selectItem(at: 4)
             suppressUI = false
             garlandPreviewView.needsDisplay = true
+        case 10:
+            settings.cursorRandomEnabled = false
+            settings.setActiveCursorUseCustom(true)
+            settings.setActiveCursorPrimaryHex(hex)
+            suppressUI = true; syncCursorControlsToSettings(); suppressUI = false
+            cursorPreviewView.needsDisplay = true
+            refreshCursorThemes()
+            settings.notifyChanged()
+            return
+        case 11:
+            settings.cursorRandomEnabled = false
+            settings.setActiveCursorUseCustom(true)
+            settings.setActiveCursorAccentHex(hex)
+            suppressUI = true; syncCursorControlsToSettings(); suppressUI = false
+            cursorPreviewView.needsDisplay = true
+            refreshCursorThemes()
+            settings.notifyChanged()
+            return
+        case 20, 21, 22, 23:
+            settings.cursorTrailRandomEnabled = false
+            settings.setActiveTrailUseCustom(true)
+            settings.setActiveTrailColorHex(slot: sender.tag - 20, hex: hex)
+            suppressUI = true; syncTrailControlsToSettings(); suppressUI = false
+            cursorPreviewView.invalidateCache()
+            settings.notifyChanged()
+            return
         default: break
         }
-        if sender.tag != 4 {
+        if sender.tag <= 3 {
             settings.randomColors = false
             chkRandomColors.state = .off
             previewView.needsDisplay = true
@@ -1419,6 +2428,24 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             popGarlandColor.selectItem(at: 4)
             suppressUI = false
             garlandPreviewView.needsDisplay = true
+            settings.notifyChanged(saveImmediately: true)
+            return
+        case 10:
+            settings.cursorRandomEnabled = false
+            settings.setActiveCursorUseCustom(true)
+            settings.setActiveCursorPrimaryHex(hex)
+            suppressUI = true; syncCursorControlsToSettings(); suppressUI = false
+            cursorPreviewView.needsDisplay = true
+            refreshCursorThemes()
+            settings.notifyChanged(saveImmediately: true)
+            return
+        case 11:
+            settings.cursorRandomEnabled = false
+            settings.setActiveCursorUseCustom(true)
+            settings.setActiveCursorAccentHex(hex)
+            suppressUI = true; syncCursorControlsToSettings(); suppressUI = false
+            cursorPreviewView.needsDisplay = true
+            refreshCursorThemes()
             settings.notifyChanged(saveImmediately: true)
             return
         default: break
@@ -1578,6 +2605,15 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                 tf.stringValue = "\(Int(settings.targetFps.rounded()))"
                 suppressUI = false
             }
+            settings.notifyChanged()
+        } else if tf === tfMem {
+            settings.memoryBudgetMb = v
+            settings.clamp()
+            suppressUI = true
+            slMem.value = settings.memoryBudgetMb
+            if clampBack { tf.stringValue = "\(Int(settings.memoryBudgetMb.rounded()))" }
+            suppressUI = false
+            refreshLabels()
             settings.notifyChanged()
         } else if tf === tfMinSec {
             settings.snowmanMinInterval = v

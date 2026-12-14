@@ -83,12 +83,35 @@ final class OverlayWindow: NSWindow {
         render(sim: sim, settings: nil, animTime: 0, memoryBudgetMb: memoryBudgetMb, renderSnow: true)
     }
 
-    func render(sim: SnowSimulation, settings: SnowSettings?, animTime: Double, renderSnow: Bool = true) {
+    func render(
+        sim: SnowSimulation,
+        settings: SnowSettings?,
+        animTime: Double,
+        renderSnow: Bool = true,
+        cursorTrail: CursorTrailEngine? = nil,
+        hideDesktopCursor: Bool = false
+    ) {
         let memMb = Int((settings?.memoryBudgetMb ?? 128).rounded())
-        render(sim: sim, settings: settings, animTime: animTime, memoryBudgetMb: memMb, renderSnow: renderSnow)
+        render(
+            sim: sim,
+            settings: settings,
+            animTime: animTime,
+            memoryBudgetMb: memMb,
+            renderSnow: renderSnow,
+            cursorTrail: cursorTrail,
+            hideDesktopCursor: hideDesktopCursor
+        )
     }
 
-    private func render(sim: SnowSimulation, settings: SnowSettings?, animTime: Double, memoryBudgetMb: Int, renderSnow: Bool) {
+    private func render(
+        sim: SnowSimulation,
+        settings: SnowSettings?,
+        animTime: Double,
+        memoryBudgetMb: Int,
+        renderSnow: Bool,
+        cursorTrail: CursorTrailEngine?,
+        hideDesktopCursor: Bool
+    ) {
         clearedWhilePaused = false
         ensureDirtyCapacity(memoryBudgetMb: memoryBudgetMb)
         clearPreviousDirtyOrAll()
@@ -136,7 +159,93 @@ final class OverlayWindow: NSWindow {
             }
         }
 
+        // 4. Festive cursor trail
+        if let trail = cursorTrail, let s = settings, s.cursorTrailEnabled, trail.activeCount > 0 {
+            drawCursorTrail(ox: ox, oy: oy, trail: trail)
+        }
+
+        // 5. Desktop festive cursor overlay when user hovers outside Settings window
+        if let s = settings, s.cursorThemeEnabled, !hideDesktopCursor {
+            drawDesktopCursor(ox: ox, oy: oy, settings: s)
+        }
+
         presentFrame()
+    }
+
+    private func drawDesktopCursor(ox: Int, oy: Int, settings: SnowSettings) {
+        let mouseCG = WindowTracker.appKitPointToCG(NSEvent.mouseLocation)
+        guard cgBounds.contains(mouseCG) else { return }
+
+        let sp = CursorEngine.shared.overlayCursorSprite(for: settings)
+        let lx = Int(mouseCG.x.rounded()) - ox - sp.hotX
+        let ly = Int(mouseCG.y.rounded()) - oy - sp.hotY
+        blitPremulBuffer(x0: lx, y0: ly, pixelsSrc: sp.pixels, srcSize: sp.size, alpha: 255)
+    }
+
+    private func drawCursorTrail(ox: Int, oy: Int, trail: CursorTrailEngine) {
+        let items = trail.particles
+
+        // Pass 1: Garland wire connecting linked bulbs along cursor path
+        for i in 0..<items.count {
+            let p = items[i]
+            guard p.active && p.monitorIndex == monitorIndex && p.hasWirePrev else { continue }
+            let prevSlot = p.wirePrevSlot
+            guard prevSlot >= 0 && prevSlot < items.count else { continue }
+            let prev = items[prevSlot]
+            guard prev.active && prev.emitId == p.wirePrevEmitId else { continue }
+
+            let alpha = min(p.alpha, prev.alpha)
+            if alpha < 12 { continue }
+            let wa = UInt8((Int(alpha) * 200) / 255)
+            let wCol = premul(a: wa, r: 34, g: 96, b: 56)
+            drawWireSegment(
+                x0: Int(prev.x.rounded()) - ox,
+                y0: Int(prev.y.rounded()) - oy,
+                x1: Int(p.x.rounded()) - ox,
+                y1: Int(p.y.rounded()) - oy,
+                color: wCol
+            )
+        }
+
+        // Pass 2: Trail stamps
+        for i in 0..<items.count {
+            let p = items[i]
+            guard p.active && p.monitorIndex == monitorIndex && p.alpha > 0 else { continue }
+            guard let sp = TrailSpriteCache.getSprite(kind: p.kind, variant: p.variant) else { continue }
+            let half = sp.size >> 1
+            let lx = Int(p.x.rounded()) - ox - half
+            let ly = Int(p.y.rounded()) - oy - half
+            blitPremulBuffer(x0: lx, y0: ly, pixelsSrc: sp.pixels, srcSize: sp.size, alpha: p.alpha)
+        }
+    }
+
+    private func drawWireSegment(x0: Int, y0: Int, x1: Int, y1: Int, color: UInt32) {
+        let minX = max(0, min(x0, x1) - 2)
+        let minY = max(0, min(y0, y1) - 2)
+        let maxX = min(widthPx, max(x0, x1) + 3)
+        let maxY = min(heightPx, max(y0, y1) + 3)
+        if maxX <= minX || maxY <= minY { return }
+        pushDirtyRect(x1: minX, y1: minY, x2: maxX, y2: maxY)
+
+        let dx = x1 - x0
+        let dy = y1 - y0
+        let steps = max(abs(dx), abs(dy))
+        if steps <= 0 { return }
+
+        for s in 0...steps {
+            let t = Double(s) / Double(steps)
+            let px = x0 + Int((Double(dx) * t).rounded())
+            let py = y0 + Int((Double(dy) * t).rounded())
+            for oy in 0...1 {
+                let y = py + oy
+                if y < 0 || y >= heightPx { continue }
+                for ox in 0...1 {
+                    let x = px + ox
+                    if x < 0 || x >= widthPx { continue }
+                    blendPixel(at: y * widthPx + x, src: color)
+                }
+            }
+        }
     }
 
     private func ensureDirtyCapacity(memoryBudgetMb: Int) {
@@ -340,7 +449,11 @@ final class OverlayWindow: NSWindow {
     }
 
     private func blitSprite(x0: Int, y0: Int, sprite: SnowflakeSprite, flakeAlpha: UInt8) {
-        let sz = sprite.size
+        blitPremulBuffer(x0: x0, y0: y0, pixelsSrc: sprite.pixels, srcSize: sprite.size, alpha: flakeAlpha)
+    }
+
+    private func blitPremulBuffer(x0: Int, y0: Int, pixelsSrc: [UInt32], srcSize: Int, alpha: UInt8) {
+        let sz = srcSize
         let xStart = x0 < 0 ? -x0 : 0
         let yStart = y0 < 0 ? -y0 : 0
         let xEnd = x0 + sz > widthPx ? widthPx - x0 : sz
@@ -349,8 +462,8 @@ final class OverlayWindow: NSWindow {
 
         pushDirtyRect(x1: x0 + xStart, y1: y0 + yStart, x2: x0 + xEnd, y2: y0 + yEnd)
 
-        let alphaMul = UInt32(flakeAlpha) + 1
-        sprite.pixels.withUnsafeBufferPointer { srcBuf in
+        let alphaMul = UInt32(alpha) + 1
+        pixelsSrc.withUnsafeBufferPointer { srcBuf in
             guard let srcPtr = srcBuf.baseAddress else { return }
             for sy in yStart..<yEnd {
                 let rowBase = (y0 + sy) * widthPx + x0

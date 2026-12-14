@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var overlays: [OverlayWindow] = []
     private var sim: SnowSimulation?
     private var snowman: SnowmanController?
+    private var cursorTrail: CursorTrailEngine?
 
     private var statusItem: NSStatusItem!
     private var enabledMenuItem: NSMenuItem!
@@ -104,16 +105,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SnowSettings.setAutoStart(true)
         }
 
+        var rolledRandom = false
+        if settings.cursorRandomEnabled {
+            CursorEngine.randomizeCursor(into: settings)
+            rolledRandom = true
+        }
+        if settings.cursorTrailRandomEnabled {
+            TrailSpriteCache.randomizeTrailAndFourColors(into: settings)
+            rolledRandom = true
+        }
+        if rolledRandom {
+            settings.save()
+        }
+
         let showOnLaunch = !launchedInBackground || dirtySessionRecovered
         if showOnLaunch {
             openSettings()
         }
 
         SnowSettings.markSessionActive(settings.enabled)
-        if settings.enabled || settings.garlandEnabled {
+        if settings.enabled || settings.garlandEnabled || settings.cursorTrailEnabled || settings.cursorThemeEnabled {
             if showOnLaunch {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                    guard let self = self, self.settings.enabled || self.settings.garlandEnabled else { return }
+                    guard let self = self,
+                          self.settings.enabled || self.settings.garlandEnabled || self.settings.cursorTrailEnabled || self.settings.cursorThemeEnabled else { return }
                     self.startPacerLoop()
                 }
             } else {
@@ -330,9 +345,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func checkUpdatesMenuAction() {
         if let pending = pendingStartupUpdate {
-            presentSettings(tabIndex: 4, triggerUpdateCheck: false, knownUpdate: pending)
+            presentSettings(tabIndex: 5, triggerUpdateCheck: false, knownUpdate: pending)
         } else {
-            presentSettings(tabIndex: 4, triggerUpdateCheck: true, knownUpdate: nil)
+            presentSettings(tabIndex: 5, triggerUpdateCheck: true, knownUpdate: nil)
         }
     }
 
@@ -414,7 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Позже")
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
-            presentSettings(tabIndex: 4, triggerUpdateCheck: false, knownUpdate: info)
+            presentSettings(tabIndex: 5, triggerUpdateCheck: false, knownUpdate: info)
         }
     }
 
@@ -440,9 +455,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PacingStore.shared.setParams(uncapped: settings.uncappedFps, fps: settings.targetFps)
         sim?.updateConfig(makeSimConfig())
         snowman?.applySettingsChanged()
+        if let trail = cursorTrail {
+            if settings.cursorTrailEnabled {
+                TrailSpriteCache.ensureBuilt(settings)
+            } else {
+                trail.clear()
+            }
+        }
+        settingsController?.refreshCursorThemes()
         // Trigger window rescan cleanly on next cycle rather than blocking UI thread
         windowPollAccum = 10
-        if !settings.enabled && !settings.garlandEnabled {
+        let anyActive = settings.enabled || settings.garlandEnabled || settings.cursorTrailEnabled || settings.cursorThemeEnabled
+        if !anyActive {
             PacingStore.shared.stop()
             snowman?.hideImmediate()
             for ov in overlays { ov.renderBlank() }
@@ -452,6 +476,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if !settings.enabled {
                 snowman?.hideImmediate()
+                if !settings.garlandEnabled && !settings.cursorThemeEnabled && (!settings.cursorTrailEnabled || (cursorTrail?.activeCount ?? 0) == 0) {
+                    for ov in overlays { ov.renderBlank() }
+                }
             }
         }
     }
@@ -471,6 +498,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let newSim = SnowSimulation(monitors: monInfos, config: makeSimConfig())
         self.sim = newSim
         self.snowman = SnowmanController(sim: newSim, settings: settings)
+        if let trail = cursorTrail {
+            trail.updateMonitors(monInfos)
+        } else {
+            cursorTrail = CursorTrailEngine(monitors: monInfos)
+        }
 
         if settings.enabled || settings.garlandEnabled {
             let snap = tracker.scan(
@@ -561,26 +593,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fpsWindowStartNs = now
         }
 
-        guard settings.enabled || settings.garlandEnabled else { return }
+        guard settings.enabled || settings.garlandEnabled || settings.cursorTrailEnabled || settings.cursorThemeEnabled else { return }
 
         garlandAnimTime += Double(dt)
+        cursorTrail?.step(dt: dt, settings: settings)
+        let hideDesktopCursor = settingsController?.isMouseInsideWindow() ?? false
 
         if !settings.enabled {
-            windowPollAccum += dt
-            if windowPollAccum >= 0.30 {
-                windowPollAccum = 0
-                let snap = tracker.scan(
-                    settleOnWindows: false,
-                    settleOnBottom: false,
-                    pauseOnFullscreen: settings.pauseOnFullscreen
-                )
-                sim.applyWindowSnapshot(snap)
-            }
-            for ov in overlays {
-                if sim.isMonitorPaused(ov.monitorIndex) {
+            if settings.garlandEnabled {
+                windowPollAccum += dt
+                if windowPollAccum >= 0.30 {
+                    windowPollAccum = 0
+                    let snap = tracker.scan(
+                        settleOnWindows: false,
+                        settleOnBottom: false,
+                        pauseOnFullscreen: settings.pauseOnFullscreen
+                    )
+                    sim.applyWindowSnapshot(snap)
+                }
+                for ov in overlays {
+                    if sim.isMonitorPaused(ov.monitorIndex) {
+                        ov.renderBlank()
+                    } else {
+                        ov.render(
+                            sim: sim,
+                            settings: settings,
+                            animTime: garlandAnimTime,
+                            renderSnow: false,
+                            cursorTrail: cursorTrail,
+                            hideDesktopCursor: hideDesktopCursor
+                        )
+                    }
+                }
+            } else if (cursorTrail?.activeCount ?? 0) > 0 || settings.cursorThemeEnabled {
+                for ov in overlays {
+                    ov.render(
+                        sim: sim,
+                        settings: settings,
+                        animTime: garlandAnimTime,
+                        renderSnow: false,
+                        cursorTrail: cursorTrail,
+                        hideDesktopCursor: hideDesktopCursor
+                    )
+                }
+            } else {
+                for ov in overlays {
                     ov.renderBlank()
-                } else {
-                    ov.render(sim: sim, settings: settings, animTime: garlandAnimTime, renderSnow: false)
                 }
             }
             return
@@ -638,7 +696,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if sim.isMonitorPaused(ov.monitorIndex) {
                 ov.renderBlank()
             } else {
-                ov.render(sim: sim, settings: settings, animTime: garlandAnimTime, renderSnow: true)
+                ov.render(
+                    sim: sim,
+                    settings: settings,
+                    animTime: garlandAnimTime,
+                    renderSnow: true,
+                    cursorTrail: cursorTrail,
+                    hideDesktopCursor: hideDesktopCursor
+                )
             }
         }
 

@@ -131,16 +131,16 @@ namespace DesktopSnow
 
         public void Render(SnowSimulation sim, bool motionTrails = true, int memoryBudgetMb = 128)
         {
-            Render(sim, null, 0f, memoryBudgetMb, renderSnow: true);
+            Render(sim, null, 0f, memoryBudgetMb, renderSnow: true, cursorTrail: null);
         }
 
-        public void Render(SnowSimulation sim, SnowSettings settings, float garlandTimeSec, bool renderSnow = true)
+        public void Render(SnowSimulation sim, SnowSettings settings, float garlandTimeSec, bool renderSnow = true, CursorTrailEngine cursorTrail = null)
         {
             int memMb = settings != null ? settings.MemoryBudgetMb : 128;
-            Render(sim, settings, garlandTimeSec, memMb, renderSnow);
+            Render(sim, settings, garlandTimeSec, memMb, renderSnow, cursorTrail);
         }
 
-        private void Render(SnowSimulation sim, SnowSettings settings, float garlandTimeSec, int memoryBudgetMb, bool renderSnow)
+        private void Render(SnowSimulation sim, SnowSettings settings, float garlandTimeSec, int memoryBudgetMb, bool renderSnow, CursorTrailEngine cursorTrail)
         {
             if (IsDisposed || !IsHandleCreated || _dibBits == IntPtr.Zero) return;
             _clearedWhilePaused = false;
@@ -198,7 +198,82 @@ namespace DesktopSnow
                 }
             }
 
+            if (cursorTrail != null && settings != null && settings.CursorTrailEnabled && cursorTrail.ActiveCount > 0)
+            {
+                DrawCursorTrail(dstBase, ox, oy, cursorTrail);
+            }
+
             PresentLayered();
+        }
+
+        private void DrawCursorTrail(uint* dstBase, int ox, int oy, CursorTrailEngine trail)
+        {
+            TrailParticle[] items = trail.Particles;
+
+            // Pass 1: Garland wire connecting linked bulbs along cursor path
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (!items[i].Active || items[i].MonitorIndex != MonitorIndex || !items[i].HasWirePrev) continue;
+                int prevSlot = items[i].WirePrevSlot;
+                if (prevSlot < 0 || prevSlot >= items.Length) continue;
+                if (!items[prevSlot].Active || items[prevSlot].EmitId != items[i].WirePrevEmitId) continue;
+
+                byte alpha = Math.Min(items[i].Alpha, items[prevSlot].Alpha);
+                if (alpha < 12) continue;
+                byte wa = (byte)(alpha * 200 / 255);
+                uint wCol = Premul(wa, 34, 96, 56);
+                DrawWireSegment(
+                    dstBase,
+                    (int)Math.Round(items[prevSlot].X) - ox,
+                    (int)Math.Round(items[prevSlot].Y) - oy,
+                    (int)Math.Round(items[i].X) - ox,
+                    (int)Math.Round(items[i].Y) - oy,
+                    wCol);
+            }
+
+            // Pass 2: Trail stamps
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (!items[i].Active || items[i].MonitorIndex != MonitorIndex || items[i].Alpha == 0) continue;
+                SnowflakeSprite sp = TrailSpriteCache.GetSprite(items[i].Kind, items[i].Variant);
+                int half = sp.Size >> 1;
+                int lx = (int)Math.Round(items[i].X) - ox - half;
+                int ly = (int)Math.Round(items[i].Y) - oy - half;
+                BlitSprite(dstBase, lx, ly, sp, items[i].Alpha);
+            }
+        }
+
+        private void DrawWireSegment(uint* dstBase, int x0, int y0, int x1, int y1, uint color)
+        {
+            int minX = Math.Max(0, Math.Min(x0, x1) - 2);
+            int minY = Math.Max(0, Math.Min(y0, y1) - 2);
+            int maxX = Math.Min(_width, Math.Max(x0, x1) + 3);
+            int maxY = Math.Min(_height, Math.Max(y0, y1) + 3);
+            if (maxX <= minX || maxY <= minY) return;
+            PushDirtyRect(minX, minY, maxX, maxY);
+
+            int dx = x1 - x0;
+            int dy = y1 - y0;
+            int steps = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            if (steps <= 0) return;
+
+            for (int s = 0; s <= steps; s++)
+            {
+                float t = s / (float)steps;
+                int px = x0 + (int)Math.Round(dx * t);
+                int py = y0 + (int)Math.Round(dy * t);
+                for (int oy = 0; oy <= 1; oy++)
+                {
+                    int y = py + oy;
+                    if (y < 0 || y >= _height) continue;
+                    for (int ox = 0; ox <= 1; ox++)
+                    {
+                        int x = px + ox;
+                        if (x < 0 || x >= _width) continue;
+                        BlendPixel(dstBase + y * _width + x, color);
+                    }
+                }
+            }
         }
 
         private void EnsureDirtyCapacity(int memoryBudgetMb)

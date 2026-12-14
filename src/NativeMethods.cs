@@ -46,6 +46,23 @@ namespace DesktopSnow
         public const int DWMWA_CLOAKED = 14;
         public const uint LWA_ALPHA = 0x00000002;
 
+        public const uint OCR_NORMAL = 32512;
+        public const uint OCR_HAND = 32649;
+        public const uint SPI_SETCURSORS = 0x0057;
+        public const uint IMAGE_CURSOR = 2;
+        public const uint LR_LOADFROMFILE = 0x00000010;
+        public const uint LR_DEFAULTSIZE = 0x00000040;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct ICONINFO
+        {
+            public bool fIcon;
+            public int xHotspot;
+            public int yHotspot;
+            public IntPtr hbmMask;
+            public IntPtr hbmColor;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT
         {
@@ -244,6 +261,27 @@ namespace DesktopSnow
 
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr handle);
+
+        [DllImport("user32.dll")]
+        public static extern bool DestroyCursor(IntPtr handle);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr CopyIcon(IntPtr hIcon);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SetSystemCursor(IntPtr hcur, uint id);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr LoadImage(IntPtr hinst, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);
 
         public static bool IsWindowMoveSizeActive(out IntPtr moveSizeHwnd, out IntPtr captureHwnd)
         {

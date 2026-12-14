@@ -34,6 +34,7 @@ namespace DesktopSnow
                 TestUpdaterParsingAndVersionCompare();
                 TestLocalHttpUpdateDownloadSha256AndApply();
                 TestGarlandLayoutAndPixelRender();
+                TestCursorAndTrail();
                 Console.WriteLine("ALL TESTS PASSED");
                 return 0;
             }
@@ -464,13 +465,21 @@ namespace DesktopSnow
                 Assert(applyCalls >= 1 && lastApplied != null && Math.Abs(lastApplied.FlakeSizeMultiplier - 2.2f) < 0.05f,
                     "Live apply failed on size slider change");
 
-                // Simulate changing FPS to 240 and Uncapped = true
+                // Simulate changing FPS to 240, Uncapped = true, and typing RAM budget 384 -> syncs slider & live apply!
                 var numFps = (NumericUpDown)typeof(SettingsForm).GetField("_numFps", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(form);
                 var chkUncapped = (CheckBox)typeof(SettingsForm).GetField("_chkUncappedFps", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(form);
+                var numMem = (NumericUpDown)typeof(SettingsForm).GetField("_numMemBudget", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(form);
+                var tbMem = (ModernSlider)typeof(SettingsForm).GetField("_tbMemBudget", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(form);
                 numFps.Value = 240;
                 chkUncapped.Checked = true;
+                numMem.Value = 384;
                 Application.DoEvents();
                 Assert(lastApplied.TargetFps == 240 && lastApplied.UncappedFps, "Live apply failed on custom/uncapped FPS");
+                Assert(tbMem.Value == 384 && lastApplied.MemoryBudgetMb == 384, "Numeric RAM input did not sync slider/settings");
+
+                tbMem.Value = 640;
+                Application.DoEvents();
+                Assert((int)numMem.Value == 640 && lastApplied.MemoryBudgetMb == 640, "RAM slider did not sync numeric input/settings");
 
                 // Verify Reset button works and applies defaults live
                 Button resetBtn = null;
@@ -708,6 +717,326 @@ namespace DesktopSnow
             }
 
             Console.WriteLine("[PASS] TestGarlandLayoutAndPixelRender");
+        }
+
+        private static void TestCursorAndTrail()
+        {
+            var s = new SnowSettings { CursorSizePx = 36 };
+            // 1. Validate all cursor presets + creator shapes produce valid non-icon HCURSOR with bounded hotspot
+            for (int preset = 0; preset <= 6; preset++)
+            {
+                s.CursorPreset = preset;
+                if (preset == 0)
+                {
+                    for (int shape = 0; shape <= 5; shape++)
+                    {
+                        s.CursorCustomShape = shape;
+                        s.CursorCustomDecor = shape % 5;
+                        VerifyMasterCursorValid(s);
+                    }
+                }
+                else
+                {
+                    VerifyMasterCursorValid(s);
+                }
+            }
+
+            // 2. Validate custom PNG cursor load & hotspot
+            string tmpPng = Path.Combine(Path.GetTempPath(), "DesktopSnow_CurTest_" + Guid.NewGuid().ToString("N") + ".png");
+            try
+            {
+                using (var bmp = new Bitmap(32, 32))
+                using (var g = Graphics.FromImage(bmp))
+                using (var b = new SolidBrush(Color.Cyan))
+                {
+                    g.FillEllipse(b, 4, 4, 24, 24);
+                    bmp.Save(tmpPng, System.Drawing.Imaging.ImageFormat.Png);
+                }
+                s.CursorPreset = 7;
+                s.CursorCustomFilePath = tmpPng;
+                s.CursorCustomHotspot = 1; // center
+                VerifyMasterCursorValid(s);
+            }
+            finally
+            {
+                if (File.Exists(tmpPng)) File.Delete(tmpPng);
+            }
+
+            // 3. Validate per-style curated trail themes + independent persistence + Clone()
+            s.CursorTrailEnabled = true;
+            s.CursorTrailSizePercent = 120;
+            for (int style = 0; style < SnowSettings.TrailStyleCount; style++)
+            {
+                s.CursorTrailStyle = style;
+                string[] themeNames = TrailSpriteCache.GetThemeNamesForStyle(style);
+                Assert(themeNames != null && themeNames.Length == 5, "Expected 5 curated themes for trail style " + style);
+
+                s.SetActiveTrailUseCustom(false);
+                s.SetActiveTrailTheme(0);
+                Color[] p0; Color a0, b0;
+                TrailSpriteCache.ResolvePalette(s, out p0, out a0, out b0);
+
+                s.SetActiveTrailTheme(3);
+                Color[] p3; Color a3, b3;
+                TrailSpriteCache.ResolvePalette(s, out p3, out a3, out b3);
+                Assert(a0.ToArgb() != a3.ToArgb() || b0.ToArgb() != b3.ToArgb() || p0[0].ToArgb() != p3[0].ToArgb(),
+                    "Theme 0 and Theme 3 produced identical palette for style " + style);
+
+                if (style != 1)
+                {
+                    for (int t = 0; t < 5; t++)
+                    {
+                        if (style == 0 && t == 3) continue; // Red-white classic alternates 2 colors intentionally
+                        s.SetActiveTrailTheme(t);
+                        Color[] pt; Color pa, pb;
+                        TrailSpriteCache.ResolvePalette(s, out pt, out pa, out pb);
+                        for (int i = 0; i < 4; i++)
+                        {
+                            for (int j = i + 1; j < 4; j++)
+                            {
+                                int dist = Math.Abs(pt[i].R - pt[j].R) + Math.Abs(pt[i].G - pt[j].G) + Math.Abs(pt[i].B - pt[j].B);
+                                Assert(dist >= 70, string.Format("Style {0} theme {1} slots {2}&{3} too similar (dist={4})", style, t, i, j, dist));
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Custom override ("Сделать по-своему") on Candy Canes (style 1) without clobbering Cookies (style 2)
+            s.CursorTrailStyle = 2;
+            s.SetActiveTrailUseCustom(false);
+            s.SetActiveTrailTheme(1);
+
+            s.CursorTrailStyle = 1;
+            s.SetActiveTrailUseCustom(true);
+            s.SetActiveTrailPrimaryArgb(Color.FromArgb(40, 210, 175).ToArgb());
+            s.SetActiveTrailSecondaryArgb(Color.Gold.ToArgb());
+            SnowSettings clonedTrail = s.Clone();
+            Assert(clonedTrail.GetActiveTrailUseCustom(), "Cloned settings lost active custom trail flag");
+            Assert(clonedTrail.GetActiveTrailPrimaryArgb() == Color.FromArgb(40, 210, 175).ToArgb(), "Cloned settings lost custom primary color");
+            clonedTrail.CursorTrailStyle = 2;
+            Assert(!clonedTrail.GetActiveTrailUseCustom() && clonedTrail.GetActiveTrailTheme() == 1, "Custom toggle leaked into another trail style");
+
+            // Validate TrailSpriteCache premultiplied alpha invariants on custom & themed palettes
+            TrailSpriteCache.EnsureBuilt(s);
+
+            foreach (TrailParticleKind kind in Enum.GetValues(typeof(TrailParticleKind)))
+            {
+                SnowflakeSprite sp = TrailSpriteCache.GetSprite(kind, 1);
+                Assert(sp != null && sp.Size >= 13, "Invalid trail sprite size for " + kind);
+                int nonZero = 0;
+                for (int i = 0; i < sp.Pixels.Length; i++)
+                {
+                    uint px = sp.Pixels[i];
+                    if (px != 0u)
+                    {
+                        uint a = px >> 24;
+                        uint r = (px >> 16) & 0xFFu;
+                        uint g = (px >> 8) & 0xFFu;
+                        uint b = px & 0xFFu;
+                        Assert(r <= a && g <= a && b <= a, "Invalid premultiplied trail pixel in " + kind);
+                        nonZero++;
+                    }
+                }
+                Assert(nonZero > 12, "Empty trail sprite for " + kind);
+            }
+
+            // 4. Validate sequential color ordering for Garland & Ornaments + OverlayWindow render
+            Rectangle mb = Screen.PrimaryScreen.Bounds;
+            var trail = new CursorTrailEngine(new List<Rectangle> { mb });
+            MethodInfo emitMi = typeof(CursorTrailEngine).GetMethod("EmitParticle", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert(emitMi != null, "Missing EmitParticle");
+
+            SnowSettings seqSettings = new SnowSettings();
+            seqSettings.CursorTrailEnabled = true;
+            seqSettings.CursorTrailStyle = 0; // Garland
+            for (int i = 0; i < 8; i++)
+                emitMi.Invoke(trail, new object[] { mb.Left + 100f + i * 24f, mb.Top + 100f, 0f, 0f, seqSettings });
+            for (int i = 0; i < 8; i++)
+                Assert(trail.Particles[i].Active && trail.Particles[i].Variant == (byte)(i & 3),
+                    "Garland bulb order mismatch at index " + i);
+
+            trail.Clear();
+            seqSettings.CursorTrailStyle = 5; // Ornaments
+            for (int i = 0; i < 8; i++)
+                emitMi.Invoke(trail, new object[] { mb.Left + 100f + i * 24f, mb.Top + 100f, 0f, 0f, seqSettings });
+            for (int i = 0; i < 8; i++)
+                Assert(trail.Particles[i].Active && trail.Particles[i].Variant == (byte)(i & 3),
+                    "Ornament order mismatch at index " + i);
+
+            // 5. Validate per-shape cursor themes + CursorEngine.RandomizeCursor + 4-color trail randomizer + random order
+            var rngTest = new Random(1337);
+            SnowSettings cs = new SnowSettings();
+            cs.CursorPreset = -1;
+            for (int sh = 0; sh < SnowSettings.CursorShapeCount; sh++)
+            {
+                cs.CursorKind = sh;
+                string[] curThemes = CursorEngine.GetThemeNamesForShape(sh);
+                Assert(curThemes != null && curThemes.Length == 5, "Expected 5 themes for cursor shape " + sh);
+                cs.SetActiveCursorUseCustom(false);
+                cs.SetActiveCursorTheme(sh % 5);
+                VerifyMasterCursorValid(cs);
+            }
+            for (int k = 0; k < 20; k++)
+            {
+                CursorEngine.RandomizeCursor(rngTest, cs);
+                Assert(cs.GetActiveCursorUseCustom(), "RandomizeCursor must activate custom colors on shape");
+                VerifyMasterCursorValid(cs);
+            }
+
+            // Test RandomizeTrailAndFourColors: ALL 4 colors must ALWAYS be strictly different
+            for (int k = 0; k < 30; k++)
+            {
+                TrailSpriteCache.RandomizeTrailAndFourColors(rngTest, cs);
+                Assert(cs.GetActiveTrailUseCustom(), "RandomizeTrailAndFourColors must activate custom 4-color mode");
+                Color[] p4; Color px, py;
+                TrailSpriteCache.ResolvePalette(cs, out p4, out px, out py);
+                for (int i = 0; i < 4; i++)
+                {
+                    for (int j = i + 1; j < 4; j++)
+                    {
+                        int dist = Math.Abs(p4[i].R - p4[j].R) + Math.Abs(p4[i].G - p4[j].G) + Math.Abs(p4[i].B - p4[j].B);
+                        Assert(dist >= 140, string.Format("Randomized trail iter {0} slots {1}&{2} too similar (dist={3})", k, i, j, dist));
+                    }
+                }
+            }
+
+            // Test RandomizeTrailOrder + CursorTrailRandomOrderEnabled live toggle
+            Color[] beforePal; Color bx, by;
+            TrailSpriteCache.ResolvePalette(cs, out beforePal, out bx, out by);
+            TrailSpriteCache.RandomizeTrailOrder(rngTest, cs);
+            Color[] afterPal; Color ax, ay;
+            TrailSpriteCache.ResolvePalette(cs, out afterPal, out ax, out ay);
+            for (int i = 0; i < 4; i++)
+                Assert(beforePal[i].ToArgb() == afterPal[i].ToArgb(), "RandomizeTrailOrder changed palette colors!");
+
+            trail.Clear();
+            cs.CursorTrailEnabled = true;
+            cs.CursorTrailRandomOrderEnabled = true;
+            int maskSeen = 0;
+            for (int i = 0; i < 24; i++)
+                emitMi.Invoke(trail, new object[] { mb.Left + 120f + i * 24f, mb.Top + 120f, 0f, 0f, cs });
+            for (int i = 0; i < 24; i++)
+            {
+                Assert(trail.Particles[i].Active && trail.Particles[i].Variant <= 3,
+                    "Random order trail variant out of bounds at slot " + i);
+                maskSeen |= (1 << trail.Particles[i].Variant);
+            }
+            Assert(maskSeen != 0 && ((maskSeen & (maskSeen - 1)) != 0), "Random order never varied variants across 24 particles");
+
+            // Validate BuildHandCursor across all 6 cursor themes
+            for (int sh = 0; sh < SnowSettings.CursorShapeCount; sh++)
+            {
+                cs.CursorPreset = -1;
+                cs.CursorKind = sh;
+                cs.SetActiveCursorUseCustom(false);
+                VerifyHandCursorValid(cs);
+            }
+
+            // Validate v1.4 config migration: v1.3.x config -> cursor OFF; v1.4+ config -> preserved
+            string cfgPath = SnowSettings.ConfigFilePath;
+            byte[] cfgBackup = File.Exists(cfgPath) ? File.ReadAllBytes(cfgPath) : null;
+            bool cfgExisted = File.Exists(cfgPath);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(cfgPath));
+                File.WriteAllText(cfgPath,
+                    "ConfigFormatVersion=2\nEnabled=True\nCursorThemeEnabled=True\nCursorReplaceHand=True\nCursorTrailEnabled=True\n",
+                    Encoding.UTF8);
+                SnowSettings upgraded = SnowSettings.Load();
+                Assert(upgraded.ConfigFormatVersion == SnowSettings.CurrentConfigFormatVersion, "Config did not bump to CurrentConfigFormatVersion=3");
+                Assert(upgraded.Enabled, "v1.3.5->v1.4 upgrade unexpectedly paused user's Enabled snow");
+                Assert(!upgraded.CursorThemeEnabled && !upgraded.CursorReplaceHand && !upgraded.CursorTrailEnabled &&
+                       !upgraded.CursorRandomEnabled && !upgraded.CursorTrailRandomEnabled && !upgraded.CursorTrailRandomOrderEnabled,
+                    "First upgrade to v1.4 must keep all cursor toggles OFF");
+
+                upgraded.CursorThemeEnabled = true;
+                upgraded.CursorReplaceHand = true;
+                upgraded.CursorRandomEnabled = true;
+                upgraded.CursorTrailEnabled = true;
+                upgraded.CursorTrailRandomEnabled = true;
+                upgraded.CursorTrailRandomOrderEnabled = true;
+                upgraded.Save();
+
+                SnowSettings nextUpdate = SnowSettings.Load();
+                Assert(nextUpdate.CursorThemeEnabled && nextUpdate.CursorReplaceHand && nextUpdate.CursorRandomEnabled &&
+                       nextUpdate.CursorTrailEnabled && nextUpdate.CursorTrailRandomEnabled && nextUpdate.CursorTrailRandomOrderEnabled,
+                    "Subsequent load after v1.4 must preserve user's enabled cursor checkboxes");
+            }
+            finally
+            {
+                if (cfgExisted && cfgBackup != null) File.WriteAllBytes(cfgPath, cfgBackup);
+                else if (!cfgExisted && File.Exists(cfgPath)) File.Delete(cfgPath);
+            }
+
+            cs.CursorTrailRandomOrderEnabled = false;
+            string ordKey = cs.GetActiveTrailOrderKey();
+            SnowSettings deep = cs.Clone();
+            Assert(deep.GetActiveTrailOrderKey() == ordKey, "Clone failed to copy CursorTrailStyleOrders");
+
+            var sim = new SnowSimulation(new List<Rectangle> { mb }, new SnowSettings());
+            using (var overlay = new OverlayWindow(0, mb))
+            {
+                overlay.Show();
+                trail.Step(0.016f, s);
+                overlay.Render(sim, s, 0.25f, renderSnow: false, cursorTrail: trail);
+            }
+
+            Console.WriteLine("[PASS] TestCursorAndTrail: cursor themes, themed hand cursor, random checkboxes, and v1.4 upgrade migration verified");
+        }
+
+        private static void VerifyMasterCursorValid(SnowSettings s)
+        {
+            CursorVisualSpec spec = CursorEngine.ResolveVisualSpec(s);
+            IntPtr hc = CursorEngine.BuildMasterCursor(s, spec);
+            Assert(hc != IntPtr.Zero, "BuildMasterCursor returned IntPtr.Zero for preset=" + s.CursorPreset + " shape=" + spec.Shape);
+            try
+            {
+                NativeMethods.ICONINFO info;
+                Assert(NativeMethods.GetIconInfo(hc, out info), "GetIconInfo failed");
+                try
+                {
+                    Assert(!info.fIcon, "Built cursor has fIcon=true instead of cursor fIcon=false!");
+                    Assert(info.xHotspot >= 0 && info.xHotspot < spec.SizePx, "Invalid cursor xHotspot");
+                    Assert(info.yHotspot >= 0 && info.yHotspot < spec.SizePx, "Invalid cursor yHotspot");
+                }
+                finally
+                {
+                    if (info.hbmColor != IntPtr.Zero) NativeMethods.DeleteObject(info.hbmColor);
+                    if (info.hbmMask != IntPtr.Zero) NativeMethods.DeleteObject(info.hbmMask);
+                }
+            }
+            finally
+            {
+                NativeMethods.DestroyCursor(hc);
+            }
+        }
+
+        private static void VerifyHandCursorValid(SnowSettings s)
+        {
+            CursorVisualSpec spec = CursorEngine.ResolveVisualSpec(s);
+            IntPtr hc = CursorEngine.BuildHandCursor(spec);
+            Assert(hc != IntPtr.Zero, "BuildHandCursor returned IntPtr.Zero for shape=" + spec.Shape);
+            try
+            {
+                NativeMethods.ICONINFO info;
+                Assert(NativeMethods.GetIconInfo(hc, out info), "Hand GetIconInfo failed");
+                try
+                {
+                    Assert(!info.fIcon, "Built hand cursor has fIcon=true instead of cursor fIcon=false!");
+                    Assert(info.xHotspot >= 0 && info.xHotspot < spec.SizePx, "Invalid hand cursor xHotspot");
+                    Assert(info.yHotspot >= 0 && info.yHotspot < spec.SizePx, "Invalid hand cursor yHotspot");
+                }
+                finally
+                {
+                    if (info.hbmColor != IntPtr.Zero) NativeMethods.DeleteObject(info.hbmColor);
+                    if (info.hbmMask != IntPtr.Zero) NativeMethods.DeleteObject(info.hbmMask);
+                }
+            }
+            finally
+            {
+                NativeMethods.DestroyCursor(hc);
+            }
         }
     }
 }
